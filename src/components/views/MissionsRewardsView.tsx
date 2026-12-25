@@ -1,0 +1,858 @@
+import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  CheckCircle2,
+  Coins,
+  Flame,
+  Gift,
+  Lock,
+  Plus,
+  Shield,
+  Sparkles,
+  Trash2,
+  Trophy,
+  X,
+} from 'lucide-react';
+import { useFinance } from '../../context/FinanceContext.tsx';
+import {
+  formatNumberInput,
+  formatRupiah,
+  parseRupiahInput,
+} from '../../lib/format.ts';
+import {
+  computeChallengeProgress,
+  computeUserLevel,
+  getWeeklyCalendar,
+} from '../../lib/gamification.ts';
+import type { ChallengeKind, RewardUnlockType } from '../../types/finance.ts';
+import { AnimatedCounter } from '../ui/AnimatedCounter.tsx';
+import { AnimatedRupiah } from '../ui/AnimatedRupiah.tsx';
+import { ProgressBar } from '../ui/ProgressBar.tsx';
+
+const containerVariants = {
+  hidden: { opacity: 0 },
+  show: {
+    opacity: 1,
+    transition: { staggerChildren: 0.05 },
+  },
+};
+
+const cardVariants = {
+  hidden: { opacity: 0, y: 12 },
+  show: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] as const },
+  },
+};
+
+export function MissionsRewardsView() {
+  const {
+    state,
+    currentStreak,
+    loggedToday,
+    needsStreakFreeze,
+    useStreakFreeze,
+    addChallenge,
+    incrementChallenge,
+    deleteChallenge,
+    claimChallenge,
+    addReward,
+    deleteReward,
+    depositRewardPocket,
+    depositToReward,
+    claimReward,
+  } = useFinance();
+
+  const gam = state.gamification;
+  const levelInfo = useMemo(() => computeUserLevel(gam.points), [gam.points]);
+  const weeklyDays = useMemo(() => getWeeklyCalendar(gam.loggedDates), [gam.loggedDates]);
+
+  const [poppedCardId, setPoppedCardId] = useState<string | null>(null);
+  const [challengeModalOpen, setChallengeModalOpen] = useState(false);
+  const [rewardModalOpen, setRewardModalOpen] = useState(false);
+  const [depositRewardId, setDepositRewardId] = useState<string | null>(null);
+  const [depositAmountInput, setDepositAmountInput] = useState('25.000');
+
+  // Form Challenge
+  const [chTitle, setChTitle] = useState('');
+  const [chDesc, setChDesc] = useState('');
+  const [chKind, setChKind] = useState<ChallengeKind>('custom');
+  const [chTarget, setChTarget] = useState('7');
+  const [chUnit, setChUnit] = useState('hari');
+  const [chPoints, setChPoints] = useState('120');
+
+  // Form Self-Reward
+  const [rwTitle, setRwTitle] = useState('');
+  const [rwCost, setRwCost] = useState('');
+  const [rwUnlockType, setRwUnlockType] = useState<RewardUnlockType>('points');
+  const [rwReqPoints, setRwReqPoints] = useState('200');
+  const [rwReqStreak, setRwReqStreak] = useState('7');
+  const [rwNote, setRwNote] = useState('');
+
+  const handleClaimChallenge = (id: string) => {
+    setPoppedCardId(id);
+    claimChallenge(id);
+    window.setTimeout(() => setPoppedCardId(null), 650);
+  };
+
+  const handleClaimReward = (id: string) => {
+    setPoppedCardId(id);
+    claimReward(id);
+    window.setTimeout(() => setPoppedCardId(null), 650);
+  };
+
+  const handleCreateChallenge = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chTitle.trim()) return;
+    addChallenge({
+      title: chTitle.trim(),
+      description: chDesc.trim() || 'Selesaikan target finansialmu secara konsisten.',
+      kind: chKind,
+      targetValue: Math.max(1, parseInt(chTarget, 10) || 1),
+      currentValue: chKind === 'streak' ? currentStreak : 0,
+      unitLabel: chUnit.trim() || 'kali',
+      rewardPoints: Math.max(10, parseInt(chPoints, 10) || 50),
+    });
+    setChTitle('');
+    setChDesc('');
+    setChallengeModalOpen(false);
+  };
+
+  const handleCreateReward = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cost = parseRupiahInput(rwCost);
+    if (!rwTitle.trim() || cost <= 0) return;
+    addReward({
+      title: rwTitle.trim(),
+      costAmount: cost,
+      unlockType: rwUnlockType,
+      requiredPoints: rwUnlockType === 'points' ? Math.max(10, parseInt(rwReqPoints, 10) || 100) : undefined,
+      requiredStreak: rwUnlockType === 'streak' ? Math.max(1, parseInt(rwReqStreak, 10) || 7) : undefined,
+      savedAmount: rwUnlockType === 'savings' ? 0 : undefined,
+      targetSavings: rwUnlockType === 'savings' ? cost : undefined,
+      note: rwNote.trim() || undefined,
+      color: rwUnlockType === 'points' ? '#f59e0b' : rwUnlockType === 'savings' ? '#10b981' : '#6366f1',
+    });
+    setRwTitle('');
+    setRwCost('');
+    setRwNote('');
+    setRewardModalOpen(false);
+  };
+
+  const handleConfirmDeposit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseRupiahInput(depositAmountInput);
+    if (amt <= 0) return;
+    if (depositRewardId === '__pocket__') {
+      depositRewardPocket(amt);
+    } else if (depositRewardId) {
+      depositToReward(depositRewardId, amt);
+    }
+    setDepositRewardId(null);
+  };
+
+  const activeChallengesCount = gam.challenges.filter((c) => c.status !== 'claimed').length;
+
+  return (
+    <motion.div
+      variants={containerVariants}
+      initial="hidden"
+      animate="show"
+      className="space-y-6"
+    >
+      {/* Hero Gamification Row: Streak + Level & Poin */}
+      <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Streak Card */}
+        <motion.div
+          variants={cardVariants}
+          className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-500 via-orange-500 to-rose-500 p-6 text-white shadow-xl shadow-amber-500/20 lg:col-span-7"
+        >
+          <div className="pointer-events-none absolute -right-12 -top-12 h-44 w-44 rounded-full bg-yellow-200/25 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-12 -left-10 h-36 w-36 rounded-full bg-rose-700/30 blur-3xl" />
+
+          <div className="relative flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/20 shadow-inner backdrop-blur-xs">
+                <motion.span
+                  animate={{
+                    scale: [1, 1.12, 1.02, 1.1, 1],
+                    rotate: [0, -4, 3, -2, 0],
+                  }}
+                  transition={{
+                    repeat: Infinity,
+                    duration: 2.6,
+                    ease: 'easeInOut',
+                  }}
+                  className="flex"
+                >
+                  <Flame className="h-8 w-8 fill-yellow-200 text-yellow-100 drop-shadow-[0_0_10px_rgba(254,240,138,0.75)]" />
+                </motion.span>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-amber-100">Streak Pencatatan Harian</p>
+                <div className="mt-0.5 flex items-baseline gap-2">
+                  <AnimatedCounter
+                    value={currentStreak}
+                    className="text-4xl font-bold tracking-tight"
+                  />
+                  <span className="text-sm font-semibold text-amber-100">hari beruntun</span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-amber-100/90">
+                  {loggedToday
+                    ? 'Hebat! Transaksi hari ini sudah tercatat.'
+                    : 'Catat 1 transaksi hari ini agar streak tetap menyala!'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-end gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/20 px-3 py-1.5 text-xs font-semibold backdrop-blur-xs">
+                <Shield className="h-3.5 w-3.5 text-sky-100" />
+                {gam.streakFreezes} Streak Freeze
+              </span>
+              {needsStreakFreeze && gam.streakFreezes > 0 && (
+                <button
+                  type="button"
+                  onClick={useStreakFreeze}
+                  className="rounded-xl bg-white px-3 py-1.5 text-[11px] font-bold text-orange-600 shadow-sm transition-transform hover:scale-105 active:scale-95"
+                >
+                  Aktifkan Freeze Sekarang
+                </button>
+              )}
+              <span className="text-[11px] text-amber-100/85">
+                Rekor terbaik: <strong className="font-mono">{gam.maxStreak}</strong> hari
+              </span>
+            </div>
+          </div>
+
+          {/* Weekly Mini Calendar */}
+          <div className="relative mt-6 grid grid-cols-7 gap-2">
+            {weeklyDays.map((day, idx) => (
+              <motion.div
+                key={day.iso}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.04 * idx, duration: 0.25 }}
+                className={`flex flex-col items-center rounded-2xl py-2.5 text-center transition-colors ${
+                  day.logged
+                    ? 'bg-white text-orange-600 shadow-md'
+                    : day.isToday
+                      ? 'border border-dashed border-white/80 bg-white/15 text-white'
+                      : 'bg-white/10 text-amber-100'
+                }`}
+              >
+                <span className="text-[10px] font-semibold uppercase opacity-80">
+                  {day.label}
+                </span>
+                <span className="mt-1 font-mono text-sm font-bold tabular-nums">
+                  {day.dayNum}
+                </span>
+                <div className="mt-1 flex h-3.5 items-center justify-center">
+                  {day.logged ? (
+                    <Flame className="h-3.5 w-3.5 fill-orange-500 text-orange-500" />
+                  ) : (
+                    <span className="h-1.5 w-1.5 rounded-full bg-current opacity-40" />
+                  )}
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        </motion.div>
+
+        {/* Level & Points Card */}
+        <motion.div
+          variants={cardVariants}
+          className="bento-card flex flex-col justify-between p-6 lg:col-span-5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                <Trophy className="h-3.5 w-3.5" />
+                Level {levelInfo.level} · {levelInfo.title}
+              </span>
+              <div className="mt-3 flex items-baseline gap-2">
+                <Coins className="h-6 w-6 text-amber-500" />
+                <AnimatedCounter
+                  value={gam.points}
+                  className="text-3xl font-bold text-slate-900 dark:text-white"
+                />
+                <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                  Poin
+                </span>
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Kantong Self-Reward
+              </p>
+              <p className="mt-0.5 text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                <AnimatedRupiah value={gam.rewardPocketBalance} />
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setDepositAmountInput('50.000');
+                  setDepositRewardId('__pocket__');
+                }}
+                className="mt-1 text-[11px] font-semibold text-amber-600 hover:underline dark:text-amber-400"
+              >
+                + Sisihkan Saldo
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-6">
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <span className="font-medium text-slate-600 dark:text-slate-400">
+                Progres menuju level berikutnya
+              </span>
+              <span className="font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                {gam.points} / {levelInfo.nextLevelPoints}
+              </span>
+            </div>
+            <ProgressBar
+              value={gam.points - levelInfo.minPoints}
+              max={Math.max(1, levelInfo.nextLevelPoints - levelInfo.minPoints)}
+              mode="challenge"
+              heightClass="h-3"
+              tooltipDetail={`Terkumpul ${levelInfo.progressPercent}% menuju level selanjutnya`}
+            />
+            <div className="mt-4 flex items-center justify-between rounded-2xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-400">
+              <span>Tantangan aktif: <strong className="text-slate-900 dark:text-white">{activeChallengesCount}</strong></span>
+              <span>Reward diraih: <strong className="text-slate-900 dark:text-white">{gam.rewards.filter((r) => r.claimed).length}</strong></span>
+            </div>
+          </div>
+        </motion.div>
+      </section>
+
+      {/* Tantangan Keuangan Section */}
+      <motion.section variants={cardVariants} className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Tantangan Keuangan
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Selesaikan misi untuk meraih koin &amp; naikkan level finansialmu
+            </p>
+          </div>
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.96 }}
+            onClick={() => setChallengeModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-amber-600"
+          >
+            <Plus className="h-4 w-4" />
+            Buat Tantangan
+          </motion.button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {gam.challenges.map((ch) => {
+            const dynamicValue = computeChallengeProgress(ch, gam, state.transactions);
+            const isComplete = ch.status === 'completed' || dynamicValue >= ch.targetValue;
+            const isClaimed = ch.status === 'claimed';
+            const isPopped = poppedCardId === ch.id;
+
+            return (
+              <motion.div
+                key={ch.id}
+                layout
+                whileHover={{ y: -2 }}
+                animate={isPopped ? { scale: [1, 1.05, 0.98, 1] } : { scale: 1 }}
+                transition={{ duration: 0.35 }}
+                className={`bento-card relative flex flex-col justify-between p-5 ${
+                  isComplete && !isClaimed
+                    ? 'border-amber-300 ring-1 ring-amber-200/70 dark:border-amber-700 dark:ring-amber-800/50'
+                    : ''
+                }`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                      <Coins className="h-3 w-3" />+{ch.rewardPoints}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => deleteChallenge(ch.id)}
+                      className="rounded-lg p-1 text-slate-300 transition-colors hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50"
+                      aria-label={`Hapus tantangan ${ch.title}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+                    {ch.title}
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    {ch.description}
+                  </p>
+                </div>
+
+                <div className="mt-4 space-y-3">
+                  <div>
+                    <div className="mb-1.5 flex items-baseline justify-between text-xs">
+                      <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                        {Math.min(ch.targetValue, dynamicValue)} / {ch.targetValue} {ch.unitLabel}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {isClaimed ? 'Terklaim' : isComplete ? 'Siap Klaim!' : 'Berjalan'}
+                      </span>
+                    </div>
+                    <ProgressBar
+                      value={dynamicValue}
+                      max={ch.targetValue}
+                      mode="challenge"
+                      heightClass="h-2.5"
+                    />
+                  </div>
+
+                  {isClaimed ? (
+                    <div className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 py-2 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Poin Berhasil Diklaim
+                    </div>
+                  ) : isComplete ? (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => handleClaimChallenge(ch.id)}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-2.5 text-xs font-bold text-white shadow-md shadow-amber-500/25 transition-all hover:brightness-105"
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      Klaim +{ch.rewardPoints} Poin
+                    </motion.button>
+                  ) : (
+                    ch.kind === 'custom' && (
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => incrementChallenge(ch.id, 1)}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Catat Progres (+1 {ch.unitLabel})
+                      </motion.button>
+                    )
+                  )}
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </motion.section>
+
+      {/* Katalog Self-Reward Section */}
+      <motion.section variants={cardVariants} className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Katalog Self-Reward
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Rayakan disiplin keuanganmu dengan hadiah pribadi yang sudah direncanakan
+            </p>
+          </div>
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.96 }}
+            onClick={() => setRewardModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 shadow-xs transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          >
+            <Plus className="h-4 w-4" />
+            Tambah Reward
+          </motion.button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {gam.rewards.map((rw) => {
+            const reqPoints = rw.requiredPoints ?? 0;
+            const reqStreak = rw.requiredStreak ?? 0;
+            const saved = rw.savedAmount ?? 0;
+            const targetSave = rw.targetSavings ?? rw.costAmount;
+
+            const isUnlocked =
+              rw.unlockType === 'points'
+                ? gam.points >= reqPoints
+                : rw.unlockType === 'streak'
+                  ? currentStreak >= reqStreak
+                  : saved >= targetSave;
+
+            const isPopped = poppedCardId === rw.id;
+
+            return (
+              <motion.div
+                key={rw.id}
+                layout
+                whileHover={{ y: -2 }}
+                animate={isPopped ? { scale: [1, 1.06, 0.97, 1] } : { scale: 1 }}
+                transition={{ duration: 0.35 }}
+                className={`bento-card relative flex flex-col justify-between overflow-hidden p-5 ${
+                  rw.claimed ? 'opacity-80' : ''
+                }`}
+              >
+                <div
+                  className="pointer-events-none absolute -right-6 -top-6 h-20 w-20 rounded-full opacity-15 blur-2xl"
+                  style={{ backgroundColor: rw.color }}
+                />
+
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div
+                      className="flex h-10 w-10 items-center justify-center rounded-2xl text-white shadow-sm"
+                      style={{ backgroundColor: rw.color }}
+                    >
+                      <Gift className="h-5 w-5" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteReward(rw.id)}
+                      className="rounded-lg p-1 text-slate-300 transition-colors hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/50"
+                      aria-label={`Hapus reward ${rw.title}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-white">
+                    {rw.title}
+                  </h3>
+                  <p className="mt-0.5 font-mono text-base font-bold tabular-nums text-slate-800 dark:text-slate-100">
+                    {formatRupiah(rw.costAmount)}
+                  </p>
+                  {rw.note && (
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                      {rw.note}
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-4 space-y-3">
+                  {rw.unlockType === 'points' && (
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px] font-medium">
+                        <span className="text-slate-500">Syarat Poin</span>
+                        <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">
+                          {Math.min(gam.points, reqPoints)} / {reqPoints} pts
+                        </span>
+                      </div>
+                      <ProgressBar value={gam.points} max={Math.max(1, reqPoints)} mode="challenge" heightClass="h-2" />
+                    </div>
+                  )}
+
+                  {rw.unlockType === 'streak' && (
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px] font-medium">
+                        <span className="text-slate-500">Syarat Streak</span>
+                        <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">
+                          {Math.min(currentStreak, reqStreak)} / {reqStreak} hari
+                        </span>
+                      </div>
+                      <ProgressBar value={currentStreak} max={Math.max(1, reqStreak)} mode="goal" customColor="#6366f1" heightClass="h-2" />
+                    </div>
+                  )}
+
+                  {rw.unlockType === 'savings' && (
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px] font-medium">
+                        <span className="text-slate-500">Tabungan Reward</span>
+                        <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                          {formatRupiah(saved)} / {formatRupiah(targetSave)}
+                        </span>
+                      </div>
+                      <ProgressBar value={saved} max={Math.max(1, targetSave)} mode="goal" customColor="#10b981" heightClass="h-2" />
+                    </div>
+                  )}
+
+                  {rw.claimed ? (
+                    <div className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 py-2 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Sudah Dinikmati!
+                    </div>
+                  ) : isUnlocked ? (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => handleClaimReward(rw.id)}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 py-2.5 text-xs font-bold text-white shadow-md shadow-amber-500/25 transition-all hover:brightness-105"
+                    >
+                      <Gift className="h-4 w-4" />
+                      Klaim Self-Reward
+                    </motion.button>
+                  ) : rw.unlockType === 'savings' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDepositAmountInput('15.000');
+                        setDepositRewardId(rw.id);
+                      }}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Tabung ke Reward Ini
+                    </button>
+                  ) : (
+                    <div className="flex items-center justify-center gap-1.5 rounded-xl bg-slate-100 py-2 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                      <Lock className="h-3.5 w-3.5" />
+                      Belum Terbuka
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </motion.section>
+
+      {/* Modal Tambah Tantangan */}
+      <AnimatePresence>
+        {challengeModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setChallengeModalOpen(false)}
+              className="absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+            />
+            <motion.form
+              initial={{ opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 16 }}
+              onSubmit={handleCreateChallenge}
+              className="relative w-full max-w-md space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Buat Tantangan Baru
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setChallengeModalOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <input
+                type="text"
+                required
+                placeholder="Judul tantangan (mis: Bawa Bekal 5 Hari)"
+                value={chTitle}
+                onChange={(e) => setChTitle(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <textarea
+                rows={2}
+                placeholder="Deskripsi singkat tantangan..."
+                value={chDesc}
+                onChange={(e) => setChDesc(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={chKind}
+                  onChange={(e) => setChKind(e.target.value as ChallengeKind)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="custom">Misi Mandiri</option>
+                  <option value="streak">Target Streak Harian</option>
+                  <option value="no_spend">No-Spend Day</option>
+                </select>
+                <input
+                  type="number"
+                  min={10}
+                  value={chPoints}
+                  onChange={(e) => setChPoints(e.target.value)}
+                  placeholder="Hadiah poin"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  type="number"
+                  min={1}
+                  value={chTarget}
+                  onChange={(e) => setChTarget(e.target.value)}
+                  placeholder="Target angka"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={chUnit}
+                  onChange={(e) => setChUnit(e.target.value)}
+                  placeholder="Satuan (hari/kali)"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-white hover:bg-amber-600"
+              >
+                Aktifkan Tantangan
+              </button>
+            </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Tambah Self-Reward */}
+      <AnimatePresence>
+        {rewardModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setRewardModalOpen(false)}
+              className="absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+            />
+            <motion.form
+              initial={{ opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 16 }}
+              onSubmit={handleCreateReward}
+              className="relative w-full max-w-md space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Tambah Self-Reward
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setRewardModalOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <input
+                type="text"
+                required
+                placeholder="Nama hadiah (mis: Makan Ramen Favorit)"
+                value={rwTitle}
+                onChange={(e) => setRwTitle(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                placeholder="Estimasi harga (Rp)"
+                value={rwCost}
+                onChange={(e) => setRwCost(formatNumberInput(e.target.value))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm font-bold tabular-nums dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-900">
+                {(
+                  [
+                    { id: 'points', label: 'Poin' },
+                    { id: 'savings', label: 'Tabungan' },
+                    { id: 'streak', label: 'Streak' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRwUnlockType(opt.id)}
+                    className={`rounded-lg py-1.5 text-xs font-semibold transition-colors ${
+                      rwUnlockType === opt.id
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {rwUnlockType === 'points' && (
+                <input
+                  type="number"
+                  min={10}
+                  value={rwReqPoints}
+                  onChange={(e) => setRwReqPoints(e.target.value)}
+                  placeholder="Jumlah poin dibutuhkan"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              )}
+              {rwUnlockType === 'streak' && (
+                <input
+                  type="number"
+                  min={1}
+                  value={rwReqStreak}
+                  onChange={(e) => setRwReqStreak(e.target.value)}
+                  placeholder="Jumlah hari streak dibutuhkan"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              )}
+              <input
+                type="text"
+                placeholder="Catatan motivasi (opsional)"
+                value={rwNote}
+                onChange={(e) => setRwNote(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-white hover:bg-amber-600"
+              >
+                Simpan ke Katalog
+              </button>
+            </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Setor Tabungan Reward */}
+      <AnimatePresence>
+        {depositRewardId && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setDepositRewardId(null)}
+              className="absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+            />
+            <motion.form
+              initial={{ opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 16 }}
+              onSubmit={handleConfirmDeposit}
+              className="relative w-full max-w-sm space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]"
+            >
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                {depositRewardId === '__pocket__' ? 'Sisihkan ke Kantong Reward' : 'Tambah Tabungan Reward'}
+              </h3>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={depositAmountInput}
+                onChange={(e) => setDepositAmountInput(formatNumberInput(e.target.value))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 font-mono text-xl font-bold tabular-nums dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                autoFocus
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDepositRewardId(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  Simpan Setoran
+                </button>
+              </div>
+            </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}

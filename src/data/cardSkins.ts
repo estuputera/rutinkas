@@ -1,0 +1,426 @@
+export type CardSkinType = 'debit' | 'kredit' | 'ewallet';
+export type CardNetwork = 'GPN' | 'Mastercard' | 'Visa' | 'QRIS' | 'E-Wallet';
+
+export interface CardSkin {
+  id: string;
+  bank: 'BNI' | 'BCA' | 'Mandiri' | 'BRI' | 'GoPay' | 'OVO' | 'DANA' | 'ShopeePay';
+  name: string;
+  tier?: string;
+  type: CardSkinType;
+  region: 'Indonesia';
+  network: CardNetwork;
+  gradientClass: string;
+  textTone: 'light' | 'dark';
+  accentColor: string;
+  pattern: 'waves' | 'grid' | 'diagonal' | 'orb' | 'metallic' | 'minimal';
+  chipTone: 'gold' | 'silver';
+  defaultLast4: string;
+  brandColor: string;
+}
+
+export const CARD_SKINS: CardSkin[] = [
+  // BNI (3 varian)
+  {
+    id: 'bni_taplus_muda',
+    bank: 'BNI',
+    name: 'Taplus Muda',
+    tier: 'Debit',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'GPN',
+    gradientClass: 'from-teal-500 via-cyan-600 to-orange-500',
+    textTone: 'light',
+    accentColor: '#fb923c',
+    pattern: 'diagonal',
+    chipTone: 'gold',
+    defaultLast4: '1234',
+    brandColor: '#006677',
+  },
+  {
+    id: 'bni_taplus_bisnis',
+    bank: 'BNI',
+    name: 'Taplus Bisnis',
+    tier: 'Bisnis',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-[#005e6a] via-[#007a85] to-[#e06a1b]',
+    textTone: 'light',
+    accentColor: '#f97316',
+    pattern: 'waves',
+    chipTone: 'gold',
+    defaultLast4: '4820',
+    brandColor: '#006677',
+  },
+  {
+    id: 'bni_emerald',
+    bank: 'BNI',
+    name: 'Emerald Debit',
+    tier: 'Priority',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-zinc-950 via-neutral-900 to-amber-950',
+    textTone: 'light',
+    accentColor: '#eab308',
+    pattern: 'metallic',
+    chipTone: 'gold',
+    defaultLast4: '8801',
+    brandColor: '#b45309',
+  },
+
+  // BCA (9 varian: Blue/Gold/Platinum GPN & Mastercard, Prioritas, Solitaire, Xpresi)
+  {
+    id: 'bca_blue_gpn',
+    bank: 'BCA',
+    name: 'Paspor Blue (GPN)',
+    tier: 'Debit',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'GPN',
+    gradientClass: 'from-[#005caa] via-[#0066b3] to-[#003b73]',
+    textTone: 'light',
+    accentColor: '#38bdf8',
+    pattern: 'waves',
+    chipTone: 'silver',
+    defaultLast4: '4821',
+    brandColor: '#005caa',
+  },
+  {
+    id: 'bca_blue_mc',
+    bank: 'BCA',
+    name: 'Paspor Blue (Mastercard)',
+    tier: 'Debit',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-[#00529b] via-[#0074c8] to-[#082f49]',
+    textTone: 'light',
+    accentColor: '#60a5fa',
+    pattern: 'grid',
+    chipTone: 'silver',
+    defaultLast4: '4822',
+    brandColor: '#005caa',
+  },
+  {
+    id: 'bca_gold_gpn',
+    bank: 'BCA',
+    name: 'Paspor Gold (GPN)',
+    tier: 'Gold',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'GPN',
+    gradientClass: 'from-amber-400 via-yellow-500 to-amber-700',
+    textTone: 'dark',
+    accentColor: '#78350f',
+    pattern: 'metallic',
+    chipTone: 'gold',
+    defaultLast4: '5190',
+    brandColor: '#d97706',
+  },
+  {
+    id: 'bca_gold_mc',
+    bank: 'BCA',
+    name: 'Paspor Gold (Mastercard)',
+    tier: 'Gold',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-[#c69c3a] via-[#e2c26b] to-[#9b7219]',
+    textTone: 'dark',
+    accentColor: '#451a03',
+    pattern: 'diagonal',
+    chipTone: 'gold',
+    defaultLast4: '5191',
+    brandColor: '#d97706',
+  },
+  {
+    id: 'bca_platinum_gpn',
+    bank: 'BCA',
+    name: 'Paspor Platinum (GPN)',
+    tier: 'Platinum',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'GPN',
+    gradientClass: 'from-slate-600 via-slate-700 to-slate-900',
+    textTone: 'light',
+    accentColor: '#cbd5e1',
+    pattern: 'metallic',
+    chipTone: 'silver',
+    defaultLast4: '7024',
+    brandColor: '#475569',
+  },
+  {
+    id: 'bca_platinum_mc',
+    bank: 'BCA',
+    name: 'Paspor Platinum (Mastercard)',
+    tier: 'Platinum',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-zinc-700 via-slate-800 to-zinc-950',
+    textTone: 'light',
+    accentColor: '#e2e8f0',
+    pattern: 'waves',
+    chipTone: 'silver',
+    defaultLast4: '7025',
+    brandColor: '#334155',
+  },
+  {
+    id: 'bca_prioritas',
+    bank: 'BCA',
+    name: 'Prioritas Platinum',
+    tier: 'Prioritas',
+    type: 'kredit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-slate-950 via-blue-950 to-indigo-950',
+    textTone: 'light',
+    accentColor: '#93c5fd',
+    pattern: 'orb',
+    chipTone: 'gold',
+    defaultLast4: '9001',
+    brandColor: '#1e3a8a',
+  },
+  {
+    id: 'bca_solitaire',
+    bank: 'BCA',
+    name: 'Solitaire World Debit',
+    tier: 'World',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-neutral-950 via-zinc-900 to-stone-800',
+    textTone: 'light',
+    accentColor: '#fbbf24',
+    pattern: 'metallic',
+    chipTone: 'gold',
+    defaultLast4: '0008',
+    brandColor: '#18181b',
+  },
+  {
+    id: 'bca_xpresi',
+    bank: 'BCA',
+    name: 'Tahapan Xpresi',
+    tier: 'Xpresi',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'GPN',
+    gradientClass: 'from-sky-400 via-indigo-500 to-fuchsia-500',
+    textTone: 'light',
+    accentColor: '#f472b6',
+    pattern: 'orb',
+    chipTone: 'silver',
+    defaultLast4: '3349',
+    brandColor: '#6366f1',
+  },
+
+  // Mandiri (3 varian)
+  {
+    id: 'mandiri_gold',
+    bank: 'Mandiri',
+    name: 'Livin’ Gold Debit',
+    tier: 'Gold',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'Visa',
+    gradientClass: 'from-[#003d79] via-[#00529f] to-[#eab308]',
+    textTone: 'light',
+    accentColor: '#fde047',
+    pattern: 'waves',
+    chipTone: 'gold',
+    defaultLast4: '9104',
+    brandColor: '#003d79',
+  },
+  {
+    id: 'mandiri_platinum',
+    bank: 'Mandiri',
+    name: 'Mandiri Platinum',
+    tier: 'Platinum',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-[#0f2942] via-[#1b3a5c] to-[#0a1628]',
+    textTone: 'light',
+    accentColor: '#fbbf24',
+    pattern: 'metallic',
+    chipTone: 'silver',
+    defaultLast4: '9128',
+    brandColor: '#003d79',
+  },
+  {
+    id: 'mandiri_signature',
+    bank: 'Mandiri',
+    name: 'Mandiri Signature Kredit',
+    tier: 'Signature',
+    type: 'kredit',
+    region: 'Indonesia',
+    network: 'Visa',
+    gradientClass: 'from-slate-900 via-amber-950 to-zinc-950',
+    textTone: 'light',
+    accentColor: '#f59e0b',
+    pattern: 'diagonal',
+    chipTone: 'gold',
+    defaultLast4: '7740',
+    brandColor: '#b45309',
+  },
+
+  // BRI (3 varian)
+  {
+    id: 'bri_britama',
+    bank: 'BRI',
+    name: 'BritAma Blue',
+    tier: 'Debit',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'GPN',
+    gradientClass: 'from-[#00529c] via-[#006bc2] to-[#f37021]',
+    textTone: 'light',
+    accentColor: '#fdba74',
+    pattern: 'waves',
+    chipTone: 'silver',
+    defaultLast4: '6201',
+    brandColor: '#00529c',
+  },
+  {
+    id: 'bri_gold',
+    bank: 'BRI',
+    name: 'BritAma Bisnis Gold',
+    tier: 'Gold',
+    type: 'debit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-[#0b3c70] via-[#1d4ed8] to-[#0284c7]',
+    textTone: 'light',
+    accentColor: '#93c5fd',
+    pattern: 'grid',
+    chipTone: 'gold',
+    defaultLast4: '6299',
+    brandColor: '#00529c',
+  },
+  {
+    id: 'bri_platinum',
+    bank: 'BRI',
+    name: 'BRI Prioritas Platinum',
+    tier: 'Prioritas',
+    type: 'kredit',
+    region: 'Indonesia',
+    network: 'Mastercard',
+    gradientClass: 'from-slate-900 via-[#0a2540] to-sky-950',
+    textTone: 'light',
+    accentColor: '#38bdf8',
+    pattern: 'orb',
+    chipTone: 'gold',
+    defaultLast4: '8015',
+    brandColor: '#0369a1',
+  },
+
+  // E-Wallets
+  {
+    id: 'ewallet_gopay',
+    bank: 'GoPay',
+    name: 'GoPay Saldo & QRIS',
+    tier: 'E-Wallet',
+    type: 'ewallet',
+    region: 'Indonesia',
+    network: 'QRIS',
+    gradientClass: 'from-[#00880d] via-[#00aa13] to-[#00aed6]',
+    textTone: 'light',
+    accentColor: '#67e8f9',
+    pattern: 'orb',
+    chipTone: 'silver',
+    defaultLast4: '8821',
+    brandColor: '#00aa13',
+  },
+  {
+    id: 'ewallet_ovo',
+    bank: 'OVO',
+    name: 'OVO Cash Purple',
+    tier: 'E-Wallet',
+    type: 'ewallet',
+    region: 'Indonesia',
+    network: 'E-Wallet',
+    gradientClass: 'from-[#3b1d7a] via-[#4c3494] to-[#6d28d9]',
+    textTone: 'light',
+    accentColor: '#c4b5fd',
+    pattern: 'waves',
+    chipTone: 'silver',
+    defaultLast4: '7742',
+    brandColor: '#4c3494',
+  },
+  {
+    id: 'ewallet_dana',
+    bank: 'DANA',
+    name: 'DANA Dompet Digital',
+    tier: 'E-Wallet',
+    type: 'ewallet',
+    region: 'Indonesia',
+    network: 'QRIS',
+    gradientClass: 'from-[#0080e6] via-[#118eea] to-[#0284c7]',
+    textTone: 'light',
+    accentColor: '#bae6fd',
+    pattern: 'diagonal',
+    chipTone: 'silver',
+    defaultLast4: '5510',
+    brandColor: '#118eea',
+  },
+  {
+    id: 'ewallet_shopeepay',
+    bank: 'ShopeePay',
+    name: 'ShopeePay Orange',
+    tier: 'E-Wallet',
+    type: 'ewallet',
+    region: 'Indonesia',
+    network: 'QRIS',
+    gradientClass: 'from-[#dc2626] via-[#ee4d2d] to-[#fb923c]',
+    textTone: 'light',
+    accentColor: '#fed7aa',
+    pattern: 'minimal',
+    chipTone: 'silver',
+    defaultLast4: '3309',
+    brandColor: '#ee4d2d',
+  },
+];
+
+export const BANK_ORDER: CardSkin['bank'][] = [
+  'BNI',
+  'BCA',
+  'Mandiri',
+  'BRI',
+  'GoPay',
+  'OVO',
+  'DANA',
+  'ShopeePay',
+];
+
+export function getCardSkinById(id?: string): CardSkin | undefined {
+  if (!id) return undefined;
+  return CARD_SKINS.find((skin) => skin.id === id);
+}
+
+export function getDefaultSkinForWallet(
+  name: string,
+  kind: 'bank' | 'tunai' | 'ewallet' | 'tabungan',
+  workspace: 'pribadi' | 'pekerjaan',
+  accountHint?: string,
+): CardSkin {
+  const hay = `${name} ${accountHint ?? ''}`.toLowerCase();
+  if (hay.includes('bni')) return getCardSkinById('bni_taplus_muda')!;
+  if (hay.includes('mandiri')) return getCardSkinById('mandiri_gold')!;
+  if (hay.includes('bri')) return getCardSkinById('bri_britama')!;
+  if (hay.includes('bca')) return getCardSkinById('bca_blue_gpn')!;
+  if (hay.includes('gopay')) return getCardSkinById('ewallet_gopay')!;
+  if (hay.includes('ovo')) return getCardSkinById('ewallet_ovo')!;
+  if (hay.includes('dana')) return getCardSkinById('ewallet_dana')!;
+  if (hay.includes('shopee')) return getCardSkinById('ewallet_shopeepay')!;
+
+  if (kind === 'ewallet') return getCardSkinById('ewallet_gopay')!;
+  if (kind === 'tabungan') {
+    return workspace === 'pekerjaan'
+      ? getCardSkinById('bca_platinum_mc')!
+      : getCardSkinById('bni_emerald')!;
+  }
+  return workspace === 'pekerjaan'
+    ? getCardSkinById('mandiri_gold')!
+    : getCardSkinById('bca_blue_gpn')!;
+}

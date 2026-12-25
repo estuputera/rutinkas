@@ -1,0 +1,6 @@
+{
+  "name": "SakuHarian",
+  "description": "Manajemen keuangan pribadi dan pekerjaan (freelance/proyek) dengan multi-dompet, transfer talangan anti hitung ganda, pelacakan proyek & invoice, anggaran, target tabungan, dan grafik arus kas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

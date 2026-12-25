@@ -1,0 +1,6 @@
+{
+  "summary":  "Rencana implementasi fitur Deteksi Otomatis dari Notifikasi Bank & E-Wallet di SakuHarian: halaman khusus di sidebar, banner dashboard, smart notification parser Bahasa Indonesia yang siap dihubungkan ke Android NotificationListenerService, simulator notifikasi real-time dengan banner push, antrean review (default), badge Auto-Detect di riwayat transaksi, dan log notifikasi lokal di browser.",
+  "updatedAt":  "2026-12-25T04:19:05.126132663Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

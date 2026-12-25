@@ -1,0 +1,1706 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AllocationSuggestion,
+  AuditChecklistState,
+  AutoDetectMode,
+  AutoDetectState,
+  BalanceSheetAssets,
+  BalanceSheetSnapshot,
+  Category,
+  Challenge,
+  DetectedNotificationLog,
+  FinanceState,
+  GamificationState,
+  IntrospectionState,
+  Invoice,
+  NavTab,
+  Project,
+  RecurringRule,
+  SelfReward,
+  Settings,
+  SimulatedPushBanner,
+  SinkingFund,
+  ThemeMode,
+  ToastItem,
+  Transaction,
+  TransactionFilterPreset,
+  TransactionModalPreset,
+  TransactionTemplate,
+  Wallet,
+  WorkspaceMode,
+} from '../types/finance.ts';
+import { createEmptyState, createSeedState } from '../data/seedData.ts';
+import { advanceRecurringDate, formatRupiah, generateId, getTodayISO } from '../lib/format.ts';
+import { computeCurrentStreak, triggerConfetti } from '../lib/gamification.ts';
+import {
+  parseBankNotification,
+  type IncomingNotificationPayload,
+  type NotificationSourceId,
+  type ParsedNotificationResult,
+} from '../lib/notificationParser.ts';
+
+import {
+  replaceAllUserDatabaseInSupabase,
+  syncFinanceDiffToSupabase,
+} from '../lib/supabaseDb.ts';
+
+interface FinanceContextValue {
+  state: FinanceState;
+  activeTab: NavTab;
+  setActiveTab: (tab: NavTab) => void;
+  workspaceMode: WorkspaceMode;
+  setWorkspaceMode: (mode: WorkspaceMode) => void;
+  theme: ThemeMode;
+  toggleTheme: () => void;
+  txFilterPreset: TransactionFilterPreset | null;
+  clearTxFilterPreset: () => void;
+  navigateToTransactions: (preset?: TransactionFilterPreset) => void;
+
+  // Modal Transaksi Cepat
+  transactionModal: TransactionModalPreset | null;
+  openTransactionModal: (preset?: Partial<TransactionModalPreset>) => void;
+  closeTransactionModal: () => void;
+
+  // Saran Alokasi Otomatis
+  allocationSuggestion: AllocationSuggestion | null;
+  dismissAllocationSuggestion: () => void;
+  applyAllocationSuggestion: (toWalletId: string, taxFundId?: string, equipFundId?: string) => void;
+
+  // Toasts
+  toasts: ToastItem[];
+  notify: (message: string, tone?: ToastItem['tone']) => void;
+  dismissToast: (id: string) => void;
+
+  // CRUD Dompet
+  addWallet: (data: Omit<Wallet, 'id'>) => Wallet;
+  updateWallet: (id: string, data: Partial<Omit<Wallet, 'id'>>) => void;
+  deleteWallet: (id: string) => boolean;
+
+  // CRUD Kategori
+  addCategory: (data: Omit<Category, 'id'>) => Category;
+  updateCategory: (id: string, data: Partial<Omit<Category, 'id'>>) => void;
+  deleteCategory: (id: string) => boolean;
+
+  // CRUD Transaksi
+  addTransaction: (
+    data: Omit<Transaction, 'id' | 'createdAt'>,
+    recurringOption?: { enabled: boolean; frequency: RecurringRule['frequency']; title?: string },
+  ) => Transaction;
+  updateTransaction: (id: string, data: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => void;
+  deleteTransaction: (id: string) => void;
+
+  // Transaksi Berulang
+  dueRecurringRules: RecurringRule[];
+  runRecurringRule: (ruleId: string) => void;
+  runAllDueRecurring: () => void;
+  toggleRecurringRule: (ruleId: string) => void;
+  deleteRecurringRule: (ruleId: string) => void;
+
+  // CRUD Proyek
+  addProject: (data: Omit<Project, 'id' | 'createdAt'>) => Project;
+  updateProject: (id: string, data: Partial<Omit<Project, 'id' | 'createdAt'>>) => void;
+  deleteProject: (id: string) => void;
+
+  // CRUD Invoice
+  addInvoice: (data: Omit<Invoice, 'id'>) => Invoice;
+  updateInvoice: (id: string, data: Partial<Omit<Invoice, 'id'>>) => void;
+  deleteInvoice: (id: string) => void;
+  recordInvoicePayment: (
+    invoiceId: string,
+    amount: number,
+    walletId: string,
+    date: string,
+    note?: string,
+  ) => void;
+
+  // Target Tabungan (Sinking Funds)
+  addSinkingFund: (data: Omit<SinkingFund, 'id'>) => SinkingFund;
+  updateSinkingFund: (id: string, data: Partial<Omit<SinkingFund, 'id'>>) => void;
+  deleteSinkingFund: (id: string) => void;
+  adjustSinkingFund: (
+    fundId: string,
+    deltaAmount: number,
+    walletId?: string,
+    createTransferLog?: boolean,
+  ) => void;
+
+  // Template 1-Klik
+  addTemplate: (data: Omit<TransactionTemplate, 'id'>) => TransactionTemplate;
+  deleteTemplate: (id: string) => void;
+
+  // Gamifikasi: Streak, Challenge & Self-Reward
+  currentStreak: number;
+  loggedToday: boolean;
+  needsStreakFreeze: boolean;
+  useStreakFreeze: () => void;
+  addChallenge: (data: Omit<Challenge, 'id' | 'status'>) => Challenge;
+  incrementChallenge: (id: string, delta?: number) => void;
+  deleteChallenge: (id: string) => void;
+  claimChallenge: (id: string) => void;
+  addReward: (data: Omit<SelfReward, 'id' | 'claimed'>) => SelfReward;
+  deleteReward: (id: string) => void;
+  depositRewardPocket: (amount: number) => void;
+  depositToReward: (rewardId: string, amount: number) => void;
+  claimReward: (id: string) => void;
+
+  // Deteksi Otomatis Notifikasi Bank & E-Wallet
+  pendingAutoDetectCount: number;
+  simulatedBanner: SimulatedPushBanner | null;
+  dismissSimulatedBanner: () => void;
+  updateAutoDetectSettings: (partial: Partial<Pick<AutoDetectState, 'enabled' | 'mode'>>) => void;
+  toggleAutoDetectSource: (sourceId: NotificationSourceId) => void;
+  simulateIncomingNotification: (
+    payload: IncomingNotificationPayload,
+    options?: { forceMode?: AutoDetectMode },
+  ) => ParsedNotificationResult;
+  approveDetectedLog: (
+    logId: string,
+    overrides?: Partial<Omit<Transaction, 'id' | 'createdAt'>>,
+  ) => void;
+  ignoreDetectedLog: (logId: string) => void;
+  clearResolvedDetectedLogs: () => void;
+  commitDemoAutoTransaction: (parsed: ParsedNotificationResult, walletIdOverride?: string) => Transaction;
+
+  // Introspeksi & Balance Sheet
+  updateIntrospection: (partial: Partial<IntrospectionState>) => void;
+  toggleAuditChecklist: (key: keyof AuditChecklistState) => void;
+  saveBalanceSheetSnapshot: (input: {
+    monthKey: string;
+    assets: BalanceSheetAssets;
+    liabilities: number;
+    causeNote: string;
+    nextMonthFocus: string;
+  }) => BalanceSheetSnapshot;
+  deleteBalanceSheetSnapshot: (id: string) => void;
+
+  // Pengaturan & Data
+  updateSettings: (partial: Partial<Settings>) => void;
+  resetToSeedData: () => void;
+  clearAllData: () => void;
+  replaceState: (nextState: FinanceState, message?: string) => void;
+  // Status Database Supabase
+  userId: string;
+  dbSyncStatus: 'idle' | 'saving' | 'saved' | 'error';
+  dbSyncError: string | null;
+  dbLastSavedAt: string | null;
+  flushDbSync: () => Promise<void>;
+}
+
+const FinanceContext = createContext<FinanceContextValue | null>(null);
+
+export const FinanceProvider: React.FC<{
+  children: React.ReactNode;
+  userId: string;
+  initialState: FinanceState;
+}> = ({ children, userId, initialState }) => {
+  const [state, setState] = useState<FinanceState>(initialState);
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [transactionModal, setTransactionModal] = useState<TransactionModalPreset | null>(null);
+  const [allocationSuggestion, setAllocationSuggestion] = useState<AllocationSuggestion | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [txFilterPreset, setTxFilterPreset] = useState<TransactionFilterPreset | null>(null);
+  const [simulatedBanner, setSimulatedBanner] = useState<SimulatedPushBanner | null>(null);
+
+  const [dbSyncStatus, setDbSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('saved');
+  const [dbSyncError, setDbSyncError] = useState<string | null>(null);
+  const [dbLastSavedAt, setDbLastSavedAt] = useState<string | null>(() => new Date().toISOString());
+
+  const lastSyncedStateRef = useRef<FinanceState>(initialState);
+  const syncTimerRef = useRef<number | null>(null);
+  const skipNextDiffRef = useRef(false);
+
+  const flushDbSync = useCallback(async () => {
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const prev = lastSyncedStateRef.current;
+    const curr = state;
+    if (prev === curr) return;
+    setDbSyncStatus('saving');
+    setDbSyncError(null);
+    try {
+      await syncFinanceDiffToSupabase(userId, prev, curr);
+      lastSyncedStateRef.current = curr;
+      setDbSyncStatus('saved');
+      setDbLastSavedAt(new Date().toISOString());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan perubahan ke Supabase.';
+      setDbSyncStatus('error');
+      setDbSyncError(msg);
+    }
+  }, [state, userId]);
+
+  useEffect(() => {
+    if (skipNextDiffRef.current) {
+      skipNextDiffRef.current = false;
+      return;
+    }
+    if (state === lastSyncedStateRef.current) return;
+
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+
+    setDbSyncStatus('saving');
+    syncTimerRef.current = window.setTimeout(async () => {
+      const prev = lastSyncedStateRef.current;
+      try {
+        await syncFinanceDiffToSupabase(userId, prev, state);
+        lastSyncedStateRef.current = state;
+        setDbSyncStatus('saved');
+        setDbSyncError(null);
+        setDbLastSavedAt(new Date().toISOString());
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal menyimpan ke Supabase.';
+        setDbSyncStatus('error');
+        setDbSyncError(msg);
+      }
+    }, 500);
+
+    return () => {
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+    };
+  }, [state, userId]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (state.settings.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [state.settings.theme]);
+
+  const notify = useCallback((message: string, tone: ToastItem['tone'] = 'success') => {
+    const id = generateId('toast');
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 3600);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const workspaceMode = state.settings.activeWorkspace;
+  const theme = state.settings.theme;
+
+  const setWorkspaceMode = useCallback((mode: WorkspaceMode) => {
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, activeWorkspace: mode },
+    }));
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        theme: prev.settings.theme === 'dark' ? 'light' : 'dark',
+      },
+    }));
+  }, []);
+
+  const navigateToTransactions = useCallback((preset?: TransactionFilterPreset) => {
+    setTxFilterPreset(preset ?? null);
+    setActiveTab('transaksi');
+  }, []);
+
+  const clearTxFilterPreset = useCallback(() => {
+    setTxFilterPreset(null);
+  }, []);
+
+  const openTransactionModal = useCallback(
+    (preset?: Partial<TransactionModalPreset>) => {
+      setTransactionModal({
+        mode: preset?.mode ?? 'create',
+        defaultTab: preset?.defaultTab,
+        transaction: preset?.transaction,
+        defaultType: preset?.defaultType ?? 'pengeluaran',
+        defaultTransferSubtype: preset?.defaultTransferSubtype,
+        defaultWorkspace:
+          preset?.defaultWorkspace ??
+          (workspaceMode === 'semua' ? 'pribadi' : workspaceMode),
+        defaultWalletId: preset?.defaultWalletId,
+        defaultToWalletId: preset?.defaultToWalletId,
+        defaultProjectId: preset?.defaultProjectId,
+        defaultAmount: preset?.defaultAmount,
+        defaultNote: preset?.defaultNote,
+      });
+    },
+    [workspaceMode],
+  );
+
+  const closeTransactionModal = useCallback(() => {
+    setTransactionModal(null);
+  }, []);
+
+  const maybeTriggerAllocation = useCallback(
+    (amount: number, walletId: string, note: string, settings: Settings) => {
+      if (!settings.autoAllocationEnabled || amount <= 0) return;
+      const taxPct = Math.max(0, settings.taxAllocationPercent);
+      const equipPct = Math.max(0, settings.equipmentAllocationPercent);
+      if (taxPct + equipPct <= 0) return;
+
+      const taxAmount = Math.round((amount * taxPct) / 100);
+      const equipmentAmount = Math.round((amount * equipPct) / 100);
+      setAllocationSuggestion({
+        sourceAmount: amount,
+        sourceNote: note || 'Pemasukan Pekerjaan',
+        walletId,
+        taxAmount,
+        taxPercent: taxPct,
+        equipmentAmount,
+        equipmentPercent: equipPct,
+        netUsable: Math.max(0, amount - taxAmount - equipmentAmount),
+      });
+    },
+    [],
+  );
+
+  const dismissAllocationSuggestion = useCallback(() => {
+    setAllocationSuggestion(null);
+  }, []);
+
+  const applyAllocationSuggestion = useCallback(
+    (toWalletId: string, taxFundId?: string, equipFundId?: string) => {
+      if (!allocationSuggestion) return;
+      const totalAlloc = allocationSuggestion.taxAmount + allocationSuggestion.equipmentAmount;
+      if (totalAlloc <= 0) {
+        setAllocationSuggestion(null);
+        return;
+      }
+
+      setState((prev) => {
+        const shouldTransfer = toWalletId && toWalletId !== allocationSuggestion.walletId;
+        const newTx: Transaction[] = shouldTransfer
+          ? [
+              {
+                id: generateId('tx'),
+                date: getTodayISO(),
+                amount: totalAlloc,
+                type: 'transfer',
+                transferSubtype: 'biasa',
+                workspace: 'pekerjaan',
+                walletId: allocationSuggestion.walletId,
+                toWalletId,
+                note: `Alokasi otomatis (${allocationSuggestion.taxPercent}% pajak, ${allocationSuggestion.equipmentPercent}% modal) — ${allocationSuggestion.sourceNote}`,
+                createdAt: new Date().toISOString(),
+              },
+            ]
+          : [];
+
+        const updatedFunds = prev.sinkingFunds.map((fund) => {
+          if (fund.id === taxFundId && allocationSuggestion.taxAmount > 0) {
+            return { ...fund, currentAmount: fund.currentAmount + allocationSuggestion.taxAmount };
+          }
+          if (fund.id === equipFundId && allocationSuggestion.equipmentAmount > 0) {
+            return {
+              ...fund,
+              currentAmount: fund.currentAmount + allocationSuggestion.equipmentAmount,
+            };
+          }
+          return fund;
+        });
+
+        return {
+          ...prev,
+          transactions: [...newTx, ...prev.transactions],
+          sinkingFunds: updatedFunds,
+        };
+      });
+
+      setAllocationSuggestion(null);
+      notify('Alokasi dana pajak & modal berhasil dicatat.');
+    },
+    [allocationSuggestion, notify],
+  );
+
+  // Dompet
+  const addWallet = useCallback(
+    (data: Omit<Wallet, 'id'>): Wallet => {
+      const created: Wallet = { ...data, id: generateId('w') };
+      setState((prev) => ({ ...prev, wallets: [...prev.wallets, created] }));
+      notify(`Dompet "${created.name}" berhasil ditambahkan.`);
+      return created;
+    },
+    [notify],
+  );
+
+  const updateWallet = useCallback(
+    (id: string, data: Partial<Omit<Wallet, 'id'>>) => {
+      setState((prev) => ({
+        ...prev,
+        wallets: prev.wallets.map((w) => (w.id === id ? { ...w, ...data } : w)),
+      }));
+      notify('Informasi dompet diperbarui.');
+    },
+    [notify],
+  );
+
+  const deleteWallet = useCallback(
+    (id: string): boolean => {
+      const isUsed = state.transactions.some(
+        (tx) => tx.walletId === id || tx.toWalletId === id,
+      );
+      if (isUsed) {
+        notify('Dompet masih memiliki riwayat transaksi dan tidak dapat dihapus.', 'error');
+        return false;
+      }
+      setState((prev) => ({
+        ...prev,
+        wallets: prev.wallets.filter((w) => w.id !== id),
+      }));
+      notify('Dompet berhasil dihapus.');
+      return true;
+    },
+    [state.transactions, notify],
+  );
+
+  // Kategori
+  const addCategory = useCallback(
+    (data: Omit<Category, 'id'>): Category => {
+      const created: Category = { ...data, id: generateId('cat') };
+      setState((prev) => ({ ...prev, categories: [...prev.categories, created] }));
+      notify(`Kategori "${created.name}" berhasil ditambahkan.`);
+      return created;
+    },
+    [notify],
+  );
+
+  const updateCategory = useCallback(
+    (id: string, data: Partial<Omit<Category, 'id'>>) => {
+      setState((prev) => ({
+        ...prev,
+        categories: prev.categories.map((c) => (c.id === id ? { ...c, ...data } : c)),
+      }));
+      notify('Kategori diperbarui.');
+    },
+    [notify],
+  );
+
+  const deleteCategory = useCallback(
+    (id: string): boolean => {
+      const isUsed = state.transactions.some((tx) => tx.categoryId === id);
+      if (isUsed) {
+        notify('Kategori sedang dipakai di riwayat transaksi. Ubah transaksi terkait terlebih dahulu.', 'error');
+        return false;
+      }
+      setState((prev) => ({
+        ...prev,
+        categories: prev.categories.filter((c) => c.id !== id),
+      }));
+      notify('Kategori berhasil dihapus.');
+      return true;
+    },
+    [state.transactions, notify],
+  );
+
+  // Transaksi
+  const addTransaction = useCallback(
+    (
+      data: Omit<Transaction, 'id' | 'createdAt'>,
+      recurringOption?: { enabled: boolean; frequency: RecurringRule['frequency']; title?: string },
+    ): Transaction => {
+      let recurringRuleId: string | undefined;
+      let newRule: RecurringRule | undefined;
+
+      if (
+        recurringOption?.enabled &&
+        data.type !== 'transfer' &&
+        data.categoryId
+      ) {
+        recurringRuleId = generateId('rec');
+        newRule = {
+          id: recurringRuleId,
+          title: recurringOption.title?.trim() || data.note || 'Transaksi Berulang',
+          amount: data.amount,
+          type: data.type,
+          workspace: data.workspace,
+          walletId: data.walletId,
+          categoryId: data.categoryId,
+          projectId: data.projectId,
+          frequency: recurringOption.frequency,
+          nextDate: advanceRecurringDate(data.date, recurringOption.frequency),
+          active: true,
+        };
+      }
+
+      const created: Transaction = {
+        ...data,
+        id: generateId('tx'),
+        isRecurring: Boolean(recurringOption?.enabled && data.type !== 'transfer'),
+        recurringRuleId,
+        createdAt: new Date().toISOString(),
+      };
+
+      const today = getTodayISO();
+      const alreadyLoggedToday = state.gamification.loggedDates.includes(today);
+
+      setState((prev) => {
+        const nextLoggedDates = prev.gamification.loggedDates.includes(today)
+          ? prev.gamification.loggedDates
+          : [...prev.gamification.loggedDates, today];
+        const { currentStreak: nextStreak } = computeCurrentStreak(nextLoggedDates, true);
+        const earnedPoints = alreadyLoggedToday ? 5 : 15;
+
+        return {
+          ...prev,
+          transactions: [created, ...prev.transactions],
+          recurringRules: newRule ? [newRule, ...prev.recurringRules] : prev.recurringRules,
+          gamification: {
+            ...prev.gamification,
+            points: prev.gamification.points + earnedPoints,
+            lastLoggedDate: today,
+            loggedDates: nextLoggedDates,
+            maxStreak: Math.max(prev.gamification.maxStreak, nextStreak),
+          },
+        };
+      });
+
+      const baseMsg =
+        data.type === 'transfer'
+          ? 'Transfer saldo berhasil dicatat'
+          : data.type === 'pemasukan'
+            ? 'Pemasukan berhasil dicatat'
+            : 'Pengeluaran berhasil dicatat';
+
+      notify(
+        alreadyLoggedToday ? `${baseMsg} (+5 Poin)` : `${baseMsg} · Streak hari ini aktif! (+15 Poin)`,
+        alreadyLoggedToday ? 'success' : 'reward',
+      );
+
+      if (created.type === 'pemasukan' && created.workspace === 'pekerjaan') {
+        maybeTriggerAllocation(created.amount, created.walletId, created.note, state.settings);
+      }
+
+      return created;
+    },
+    [notify, maybeTriggerAllocation, state.settings, state.gamification.loggedDates],
+  );
+
+  const updateTransaction = useCallback(
+    (id: string, data: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => {
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((tx) => (tx.id === id ? { ...tx, ...data } : tx)),
+      }));
+      notify('Transaksi berhasil diperbarui.');
+    },
+    [notify],
+  );
+
+  const deleteTransaction = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.filter((tx) => tx.id !== id),
+      }));
+      notify('Transaksi dihapus.');
+    },
+    [notify],
+  );
+
+  // Transaksi Berulang
+  const dueRecurringRules = useMemo(() => {
+    const today = getTodayISO();
+    return state.recurringRules.filter((rule) => rule.active && rule.nextDate <= today);
+  }, [state.recurringRules]);
+
+  const runRecurringRule = useCallback(
+    (ruleId: string) => {
+      const rule = state.recurringRules.find((r) => r.id === ruleId);
+      if (!rule) return;
+      const newTx: Transaction = {
+        id: generateId('tx'),
+        date: rule.nextDate,
+        amount: rule.amount,
+        type: rule.type,
+        workspace: rule.workspace,
+        walletId: rule.walletId,
+        categoryId: rule.categoryId,
+        projectId: rule.projectId,
+        note: `${rule.title} (Otomatis Berulang)`,
+        isRecurring: true,
+        recurringRuleId: rule.id,
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        transactions: [newTx, ...prev.transactions],
+        recurringRules: prev.recurringRules.map((r) =>
+          r.id === ruleId
+            ? { ...r, nextDate: advanceRecurringDate(r.nextDate, r.frequency) }
+            : r,
+        ),
+      }));
+      notify(`Transaksi berulang "${rule.title}" berhasil dicatat.`);
+    },
+    [state.recurringRules, notify],
+  );
+
+  const runAllDueRecurring = useCallback(() => {
+    const today = getTodayISO();
+    const due = state.recurringRules.filter((r) => r.active && r.nextDate <= today);
+    if (due.length === 0) return;
+
+    const newTxs: Transaction[] = due.map((rule) => ({
+      id: generateId('tx'),
+      date: rule.nextDate,
+      amount: rule.amount,
+      type: rule.type,
+      workspace: rule.workspace,
+      walletId: rule.walletId,
+      categoryId: rule.categoryId,
+      projectId: rule.projectId,
+      note: `${rule.title} (Otomatis Berulang)`,
+      isRecurring: true,
+      recurringRuleId: rule.id,
+      createdAt: new Date().toISOString(),
+    }));
+
+    setState((prev) => ({
+      ...prev,
+      transactions: [...newTxs, ...prev.transactions],
+      recurringRules: prev.recurringRules.map((r) =>
+        r.active && r.nextDate <= today
+          ? { ...r, nextDate: advanceRecurringDate(r.nextDate, r.frequency) }
+          : r,
+      ),
+    }));
+    notify(`${due.length} transaksi berulang berhasil dicatat.`);
+  }, [state.recurringRules, notify]);
+
+  const toggleRecurringRule = useCallback((ruleId: string) => {
+    setState((prev) => ({
+      ...prev,
+      recurringRules: prev.recurringRules.map((r) =>
+        r.id === ruleId ? { ...r, active: !r.active } : r,
+      ),
+    }));
+  }, []);
+
+  const deleteRecurringRule = useCallback(
+    (ruleId: string) => {
+      setState((prev) => ({
+        ...prev,
+        recurringRules: prev.recurringRules.filter((r) => r.id !== ruleId),
+      }));
+      notify('Jadwal transaksi berulang dihapus.');
+    },
+    [notify],
+  );
+
+  // Proyek
+  const addProject = useCallback(
+    (data: Omit<Project, 'id' | 'createdAt'>): Project => {
+      const created: Project = {
+        ...data,
+        id: generateId('prj'),
+        createdAt: getTodayISO(),
+      };
+      setState((prev) => ({ ...prev, projects: [created, ...prev.projects] }));
+      notify(`Proyek "${created.name}" berhasil dibuat.`);
+      return created;
+    },
+    [notify],
+  );
+
+  const updateProject = useCallback(
+    (id: string, data: Partial<Omit<Project, 'id' | 'createdAt'>>) => {
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === id ? { ...p, ...data } : p)),
+      }));
+      notify('Proyek berhasil diperbarui.');
+    },
+    [notify],
+  );
+
+  const deleteProject = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.filter((p) => p.id !== id),
+        invoices: prev.invoices.filter((inv) => inv.projectId !== id),
+        transactions: prev.transactions.map((tx) =>
+          tx.projectId === id ? { ...tx, projectId: undefined } : tx,
+        ),
+      }));
+      notify('Proyek dan invoice terkait telah dihapus.');
+    },
+    [notify],
+  );
+
+  // Invoice
+  const addInvoice = useCallback(
+    (data: Omit<Invoice, 'id'>): Invoice => {
+      const created: Invoice = { ...data, id: generateId('inv') };
+      setState((prev) => ({ ...prev, invoices: [created, ...prev.invoices] }));
+      notify(`Invoice ${created.invoiceNumber} berhasil dibuat.`);
+      return created;
+    },
+    [notify],
+  );
+
+  const updateInvoice = useCallback(
+    (id: string, data: Partial<Omit<Invoice, 'id'>>) => {
+      setState((prev) => ({
+        ...prev,
+        invoices: prev.invoices.map((inv) => (inv.id === id ? { ...inv, ...data } : inv)),
+      }));
+      notify('Status invoice diperbarui.');
+    },
+    [notify],
+  );
+
+  const deleteInvoice = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        invoices: prev.invoices.filter((inv) => inv.id !== id),
+      }));
+      notify('Invoice dihapus.');
+    },
+    [notify],
+  );
+
+  const recordInvoicePayment = useCallback(
+    (invoiceId: string, amount: number, walletId: string, date: string, note?: string) => {
+      const inv = state.invoices.find((i) => i.id === invoiceId);
+      if (!inv || amount <= 0) return;
+
+      const nextPaid = inv.paidAmount + amount;
+      const isFullyPaid = nextPaid >= inv.amount;
+      const workIncomeCat =
+        state.categories.find((c) => c.workspace === 'pekerjaan' && c.type === 'pemasukan') ??
+        state.categories.find((c) => c.type === 'pemasukan');
+
+      const txNote =
+        note?.trim() ||
+        `Pembayaran ${inv.invoiceNumber} (${isFullyPaid ? 'Lunas' : 'DP'}) — ${inv.clientName}`;
+
+      const newTx: Transaction = {
+        id: generateId('tx'),
+        date,
+        amount,
+        type: 'pemasukan',
+        workspace: 'pekerjaan',
+        walletId,
+        categoryId: workIncomeCat?.id,
+        projectId: inv.projectId,
+        invoiceId: inv.id,
+        note: txNote,
+        createdAt: new Date().toISOString(),
+      };
+
+      setState((prev) => ({
+        ...prev,
+        invoices: prev.invoices.map((i) =>
+          i.id === invoiceId
+            ? {
+                ...i,
+                paidAmount: Math.min(i.amount, nextPaid),
+                status: isFullyPaid ? 'lunas' : 'dp_masuk',
+              }
+            : i,
+        ),
+        transactions: [newTx, ...prev.transactions],
+      }));
+
+      notify(
+        isFullyPaid
+          ? `Invoice ${inv.invoiceNumber} lunas & pemasukan dicatat.`
+          : `Pembayaran DP untuk ${inv.invoiceNumber} berhasil dicatat.`,
+      );
+
+      maybeTriggerAllocation(amount, walletId, txNote, state.settings);
+    },
+    [state.invoices, state.categories, state.settings, notify, maybeTriggerAllocation],
+  );
+
+  // Target Tabungan
+  const addSinkingFund = useCallback(
+    (data: Omit<SinkingFund, 'id'>): SinkingFund => {
+      const created: SinkingFund = { ...data, id: generateId('sf') };
+      setState((prev) => ({ ...prev, sinkingFunds: [...prev.sinkingFunds, created] }));
+      notify(`Target "${created.name}" berhasil dibuat.`);
+      return created;
+    },
+    [notify],
+  );
+
+  const updateSinkingFund = useCallback(
+    (id: string, data: Partial<Omit<SinkingFund, 'id'>>) => {
+      setState((prev) => ({
+        ...prev,
+        sinkingFunds: prev.sinkingFunds.map((f) => (f.id === id ? { ...f, ...data } : f)),
+      }));
+      notify('Target tabungan diperbarui.');
+    },
+    [notify],
+  );
+
+  const deleteSinkingFund = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        sinkingFunds: prev.sinkingFunds.filter((f) => f.id !== id),
+      }));
+      notify('Target tabungan dihapus.');
+    },
+    [notify],
+  );
+
+  const adjustSinkingFund = useCallback(
+    (
+      fundId: string,
+      deltaAmount: number,
+      walletId?: string,
+      createTransferLog = false,
+    ) => {
+      const fund = state.sinkingFunds.find((f) => f.id === fundId);
+      if (!fund || deltaAmount === 0) return;
+
+      const updatedAmount = Math.max(0, fund.currentAmount + deltaAmount);
+      const newTxs: Transaction[] = [];
+
+      if (createTransferLog && walletId && fund.walletId && walletId !== fund.walletId) {
+        newTxs.push({
+          id: generateId('tx'),
+          date: getTodayISO(),
+          amount: Math.abs(deltaAmount),
+          type: 'transfer',
+          transferSubtype: 'biasa',
+          workspace: fund.workspace,
+          walletId: deltaAmount > 0 ? walletId : fund.walletId,
+          toWalletId: deltaAmount > 0 ? fund.walletId : walletId,
+          note: `${deltaAmount > 0 ? 'Setor' : 'Tarik'} target tabungan: ${fund.name}`,
+          createdAt: new Date().toISOString(),
+        });
+      }
+
+      setState((prev) => ({
+        ...prev,
+        sinkingFunds: prev.sinkingFunds.map((f) =>
+          f.id === fundId ? { ...f, currentAmount: updatedAmount } : f,
+        ),
+        transactions: [...newTxs, ...prev.transactions],
+      }));
+
+      notify(
+        deltaAmount > 0
+          ? `Setoran ke "${fund.name}" berhasil ditambahkan.`
+          : `Penarikan dari "${fund.name}" berhasil dicatat.`,
+      );
+    },
+    [state.sinkingFunds, notify],
+  );
+
+  // Template Transaksi 1-Klik
+  const addTemplate = useCallback(
+    (data: Omit<TransactionTemplate, 'id'>): TransactionTemplate => {
+      const created: TransactionTemplate = { ...data, id: generateId('tpl') };
+      setState((prev) => ({ ...prev, templates: [...prev.templates, created] }));
+      notify(`Template "${created.label}" ditambahkan.`);
+      return created;
+    },
+    [notify],
+  );
+
+  const deleteTemplate = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        templates: prev.templates.filter((t) => t.id !== id),
+      }));
+      notify('Template dihapus.');
+    },
+    [notify],
+  );
+
+  // Gamifikasi: Streak, Challenge & Self-Reward
+  const streakMeta = useMemo(
+    () => computeCurrentStreak(state.gamification.loggedDates, state.gamification.streakFreezes > 0),
+    [state.gamification.loggedDates, state.gamification.streakFreezes],
+  );
+
+  const useStreakFreeze = useCallback(() => {
+    if (state.gamification.streakFreezes <= 0) {
+      notify('Streak Freeze sudah habis bulan ini.', 'error');
+      return;
+    }
+    const yesterdayDate = new Date();
+    yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+    const y = yesterdayDate.getFullYear();
+    const m = String(yesterdayDate.getMonth() + 1).padStart(2, '0');
+    const d = String(yesterdayDate.getDate()).padStart(2, '0');
+    const yesterdayISO = `${y}-${m}-${d}`;
+
+    setState((prev) => ({
+      ...prev,
+      gamification: {
+        ...prev.gamification,
+        streakFreezes: Math.max(0, prev.gamification.streakFreezes - 1),
+        loggedDates: prev.gamification.loggedDates.includes(yesterdayISO)
+          ? prev.gamification.loggedDates
+          : [...prev.gamification.loggedDates, yesterdayISO],
+      },
+    }));
+    notify('Streak Freeze berhasil digunakan! Streak harianmu aman.', 'reward');
+  }, [state.gamification.streakFreezes, notify]);
+
+  const addChallenge = useCallback(
+    (data: Omit<Challenge, 'id' | 'status'>): Challenge => {
+      const created: Challenge = {
+        ...data,
+        id: generateId('ch'),
+        status: data.currentValue >= data.targetValue ? 'completed' : 'active',
+      };
+      setState((prev) => ({
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          challenges: [created, ...prev.gamification.challenges],
+        },
+      }));
+      notify(`Tantangan "${created.title}" aktif!`);
+      return created;
+    },
+    [notify],
+  );
+
+  const incrementChallenge = useCallback(
+    (id: string, delta = 1) => {
+      let justCompleted = false;
+      let completedTitle = '';
+
+      setState((prev) => ({
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          challenges: prev.gamification.challenges.map((ch) => {
+            if (ch.id !== id || ch.status === 'claimed') return ch;
+            const nextVal = Math.min(ch.targetValue, Math.max(0, ch.currentValue + delta));
+            const nextStatus = nextVal >= ch.targetValue ? 'completed' : 'active';
+            if (ch.status !== 'completed' && nextStatus === 'completed') {
+              justCompleted = true;
+              completedTitle = ch.title;
+            }
+            return { ...ch, currentValue: nextVal, status: nextStatus };
+          }),
+        },
+      }));
+
+      if (justCompleted) {
+        triggerConfetti('celebration');
+        notify(`Tantangan "${completedTitle}" selesai! Klaim poin hadiahmu.`, 'reward');
+      }
+    },
+    [notify],
+  );
+
+  const deleteChallenge = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          challenges: prev.gamification.challenges.filter((ch) => ch.id !== id),
+        },
+      }));
+      notify('Tantangan dihapus.');
+    },
+    [notify],
+  );
+
+  const claimChallenge = useCallback(
+    (id: string) => {
+      const target = state.gamification.challenges.find((ch) => ch.id === id);
+      if (!target || target.status === 'claimed') return;
+
+      setState((prev) => ({
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          points: prev.gamification.points + target.rewardPoints,
+          challenges: prev.gamification.challenges.map((ch) =>
+            ch.id === id ? { ...ch, currentValue: ch.targetValue, status: 'claimed' } : ch,
+          ),
+        },
+      }));
+      triggerConfetti('gold');
+      notify(`Selamat! +${target.rewardPoints} Poin dari "${target.title}" berhasil diklaim!`, 'reward');
+    },
+    [state.gamification.challenges, notify],
+  );
+
+  const addReward = useCallback(
+    (data: Omit<SelfReward, 'id' | 'claimed'>): SelfReward => {
+      const created: SelfReward = { ...data, id: generateId('rw'), claimed: false };
+      setState((prev) => ({
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          rewards: [created, ...prev.gamification.rewards],
+        },
+      }));
+      notify(`Self-Reward "${created.title}" ditambahkan ke katalog.`);
+      return created;
+    },
+    [notify],
+  );
+
+  const deleteReward = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          rewards: prev.gamification.rewards.filter((rw) => rw.id !== id),
+        },
+      }));
+      notify('Self-Reward dihapus.');
+    },
+    [notify],
+  );
+
+  const depositRewardPocket = useCallback(
+    (amount: number) => {
+      if (amount <= 0) return;
+      setState((prev) => ({
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          rewardPocketBalance: prev.gamification.rewardPocketBalance + amount,
+        },
+      }));
+      notify('Saldo Kantong Self-Reward bertambah!', 'reward');
+    },
+    [notify],
+  );
+
+  const depositToReward = useCallback(
+    (rewardId: string, amount: number) => {
+      if (amount <= 0) return;
+      setState((prev) => ({
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          rewardPocketBalance: prev.gamification.rewardPocketBalance + amount,
+          rewards: prev.gamification.rewards.map((rw) =>
+            rw.id === rewardId
+              ? { ...rw, savedAmount: (rw.savedAmount ?? 0) + amount }
+              : rw,
+          ),
+        },
+      }));
+      notify('Tabungan Self-Reward bertambah!', 'reward');
+    },
+    [notify],
+  );
+
+  const claimReward = useCallback(
+    (id: string) => {
+      const rw = state.gamification.rewards.find((r) => r.id === id);
+      if (!rw || rw.claimed) return;
+
+      if (rw.unlockType === 'points') {
+        const req = rw.requiredPoints ?? 0;
+        if (state.gamification.points < req) {
+          notify(`Poin belum cukup. Butuh ${req} poin untuk klaim reward ini.`, 'error');
+          return;
+        }
+      } else if (rw.unlockType === 'streak') {
+        const req = rw.requiredStreak ?? 0;
+        if (streakMeta.currentStreak < req) {
+          notify(`Streak belum tercapai. Butuh ${req} hari beruntun.`, 'error');
+          return;
+        }
+      } else if (rw.unlockType === 'savings') {
+        const target = rw.targetSavings ?? rw.costAmount;
+        if ((rw.savedAmount ?? 0) < target) {
+          notify('Tabungan reward ini belum penuh. Yuk tambah saldo sedikit lagi!', 'error');
+          return;
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          points:
+            rw.unlockType === 'points'
+              ? Math.max(0, prev.gamification.points - (rw.requiredPoints ?? 0))
+              : prev.gamification.points,
+          rewards: prev.gamification.rewards.map((item) =>
+            item.id === id
+              ? { ...item, claimed: true, claimedAt: getTodayISO() }
+              : item,
+          ),
+        },
+      }));
+      triggerConfetti('gold');
+      notify(`Yay! "${rw.title}" berhasil diklaim. Nikmati hasil disiplinmu!`, 'reward');
+    },
+    [state.gamification.rewards, state.gamification.points, streakMeta.currentStreak, notify],
+  );
+
+  // Deteksi Otomatis Notifikasi Bank & E-Wallet
+  const pendingAutoDetectCount = useMemo(
+    () => state.autoDetect.logs.filter((l) => l.status === 'menunggu').length,
+    [state.autoDetect.logs],
+  );
+
+  const dismissSimulatedBanner = useCallback(() => {
+    setSimulatedBanner(null);
+  }, []);
+
+  const updateAutoDetectSettings = useCallback(
+    (partial: Partial<Pick<AutoDetectState, 'enabled' | 'mode'>>) => {
+      setState((prev) => ({
+        ...prev,
+        autoDetect: { ...prev.autoDetect, ...partial },
+      }));
+      if (partial.enabled === true) {
+        notify('Deteksi otomatis notifikasi aktif mendengarkan.', 'success');
+      } else if (partial.enabled === false) {
+        notify('Deteksi otomatis dijeda.', 'info');
+      } else if (partial.mode) {
+        notify(
+          partial.mode === 'otomatis'
+            ? 'Mode diubah ke Simpan Otomatis.'
+            : 'Mode diubah ke Tanya Dulu (Antrean Review).',
+          'info',
+        );
+      }
+    },
+    [notify],
+  );
+
+  const toggleAutoDetectSource = useCallback((sourceId: NotificationSourceId) => {
+    setState((prev) => {
+      const exists = prev.autoDetect.enabledSources.includes(sourceId);
+      const next = exists
+        ? prev.autoDetect.enabledSources.filter((s) => s !== sourceId)
+        : [...prev.autoDetect.enabledSources, sourceId];
+      return {
+        ...prev,
+        autoDetect: { ...prev.autoDetect, enabledSources: next },
+      };
+    });
+  }, []);
+
+  const appendAutoDetectedTransaction = useCallback(
+    (parsed: ParsedNotificationResult, overrides?: Partial<Omit<Transaction, 'id' | 'createdAt'>>): Transaction => {
+      const fallbackWalletId =
+        overrides?.walletId ?? parsed.suggestedWalletId ?? state.wallets[0]?.id ?? '';
+      const created: Transaction = {
+        id: generateId('tx'),
+        date: overrides?.date ?? parsed.date ?? getTodayISO(),
+        amount: overrides?.amount ?? (parsed.amount > 0 ? parsed.amount : 10000),
+        type: overrides?.type ?? parsed.type,
+        workspace: overrides?.workspace ?? parsed.suggestedWorkspace,
+        walletId: fallbackWalletId,
+        categoryId: overrides?.categoryId ?? parsed.suggestedCategoryId,
+        projectId: overrides?.projectId ?? parsed.suggestedProjectId,
+        note: overrides?.note ?? parsed.note,
+        source: 'auto_detect',
+        notificationSource: parsed.source,
+        createdAt: new Date().toISOString(),
+      };
+
+      const today = getTodayISO();
+      const alreadyLoggedToday = state.gamification.loggedDates.includes(today);
+
+      setState((prev) => {
+        const nextLoggedDates = prev.gamification.loggedDates.includes(today)
+          ? prev.gamification.loggedDates
+          : [...prev.gamification.loggedDates, today];
+        const { currentStreak: nextStreak } = computeCurrentStreak(nextLoggedDates, true);
+        return {
+          ...prev,
+          transactions: [created, ...prev.transactions],
+          gamification: {
+            ...prev.gamification,
+            points: prev.gamification.points + (alreadyLoggedToday ? 5 : 15),
+            lastLoggedDate: today,
+            loggedDates: nextLoggedDates,
+            maxStreak: Math.max(prev.gamification.maxStreak, nextStreak),
+          },
+        };
+      });
+
+      return created;
+    },
+    [state.wallets, state.gamification.loggedDates],
+  );
+
+  const simulateIncomingNotification = useCallback(
+    (
+      payload: IncomingNotificationPayload,
+      options?: { forceMode?: AutoDetectMode },
+    ): ParsedNotificationResult => {
+      const parsed = parseBankNotification(
+        payload,
+        state.wallets,
+        state.categories,
+        state.projects,
+      );
+
+      if (!state.autoDetect.enabled) {
+        notify(
+          'Deteksi otomatis sedang dijeda. Aktifkan saklar utama untuk memantau notifikasi.',
+          'info',
+        );
+        return parsed;
+      }
+
+      if (!state.autoDetect.enabledSources.includes(parsed.source)) {
+        notify(
+          `Sumber ${parsed.source} sedang dinonaktifkan. Aktifkan terlebih dahulu untuk memantau notifikasi.`,
+          'info',
+        );
+        return parsed;
+      }
+
+      const effectiveMode = options?.forceMode ?? state.autoDetect.mode;
+      const bannerId = generateId('bnr');
+      const logId = generateId('ndlog');
+
+      setSimulatedBanner({
+        id: bannerId,
+        source: parsed.source,
+        rawText: parsed.rawText,
+        parsed,
+        phase: 'scanning',
+      });
+
+      window.setTimeout(() => {
+        setSimulatedBanner((curr) =>
+          curr && curr.id === bannerId ? { ...curr, phase: 'detected' } : curr,
+        );
+      }, 650);
+
+      window.setTimeout(() => {
+        if (effectiveMode === 'otomatis' && parsed.amount > 0) {
+          const created = appendAutoDetectedTransaction(parsed);
+          const newLog: DetectedNotificationLog = {
+            id: logId,
+            rawText: parsed.rawText,
+            receivedAt: new Date().toISOString(),
+            timeLabel: parsed.timeLabel,
+            parsed,
+            status: 'tercatat',
+            linkedTransactionId: created.id,
+          };
+          setState((prev) => ({
+            ...prev,
+            autoDetect: {
+              ...prev.autoDetect,
+              logs: [newLog, ...prev.autoDetect.logs].slice(0, 40),
+            },
+          }));
+          setSimulatedBanner((curr) =>
+            curr && curr.id === bannerId ? { ...curr, phase: 'saved' } : curr,
+          );
+          const signPrefix = parsed.type === 'pemasukan' ? '+' : '-';
+          notify(
+            `Otomatis tercatat: ${signPrefix}${formatRupiah(parsed.amount)} di ${parsed.merchant} (${parsed.source})`,
+            'reward',
+          );
+        } else {
+          const newLog: DetectedNotificationLog = {
+            id: logId,
+            rawText: parsed.rawText,
+            receivedAt: new Date().toISOString(),
+            timeLabel: parsed.timeLabel,
+            parsed,
+            status: 'menunggu',
+          };
+          setState((prev) => ({
+            ...prev,
+            autoDetect: {
+              ...prev.autoDetect,
+              logs: [newLog, ...prev.autoDetect.logs].slice(0, 40),
+            },
+          }));
+          setSimulatedBanner((curr) =>
+            curr && curr.id === bannerId ? { ...curr, phase: 'queued' } : curr,
+          );
+          notify(
+            `Notifikasi ${parsed.source} terdeteksi & masuk antrean review.`,
+            'info',
+          );
+        }
+      }, 1350);
+
+      window.setTimeout(() => {
+        setSimulatedBanner((curr) => (curr && curr.id === bannerId ? null : curr));
+      }, 4800);
+
+      return parsed;
+    },
+    [
+      state.wallets,
+      state.categories,
+      state.projects,
+      state.autoDetect.enabled,
+      state.autoDetect.enabledSources,
+      state.autoDetect.mode,
+      appendAutoDetectedTransaction,
+      notify,
+    ],
+  );
+
+  const approveDetectedLog = useCallback(
+    (logId: string, overrides?: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => {
+      const target = state.autoDetect.logs.find((l) => l.id === logId);
+      if (!target || target.status === 'tercatat') return;
+
+      const created = appendAutoDetectedTransaction(target.parsed, overrides);
+      setState((prev) => ({
+        ...prev,
+        autoDetect: {
+          ...prev.autoDetect,
+          logs: prev.autoDetect.logs.map((l) =>
+            l.id === logId ? { ...l, status: 'tercatat', linkedTransactionId: created.id } : l,
+          ),
+        },
+      }));
+      notify(
+        `Tercatat: ${created.type === 'pemasukan' ? '+' : '-'}${formatRupiah(created.amount)} dari ${target.parsed.source}`,
+        'reward',
+      );
+    },
+    [state.autoDetect.logs, appendAutoDetectedTransaction, notify],
+  );
+
+  const ignoreDetectedLog = useCallback(
+    (logId: string) => {
+      setState((prev) => ({
+        ...prev,
+        autoDetect: {
+          ...prev.autoDetect,
+          logs: prev.autoDetect.logs.map((l) =>
+            l.id === logId ? { ...l, status: 'diabaikan' } : l,
+          ),
+        },
+      }));
+      notify('Notifikasi diabaikan.', 'info');
+    },
+    [notify],
+  );
+
+  const clearResolvedDetectedLogs = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      autoDetect: {
+        ...prev.autoDetect,
+        logs: prev.autoDetect.logs.filter((l) => l.status === 'menunggu'),
+      },
+    }));
+    notify('Riwayat log selesai dibersihkan.', 'info');
+  }, [notify]);
+
+  const commitDemoAutoTransaction = useCallback(
+    (parsed: ParsedNotificationResult, walletIdOverride?: string): Transaction => {
+      const created = appendAutoDetectedTransaction(parsed, {
+        walletId: walletIdOverride ?? parsed.suggestedWalletId,
+      });
+      const newLog: DetectedNotificationLog = {
+        id: generateId('ndlog'),
+        rawText: parsed.rawText,
+        receivedAt: new Date().toISOString(),
+        timeLabel: parsed.timeLabel,
+        parsed,
+        status: 'tercatat',
+        linkedTransactionId: created.id,
+      };
+      setState((prev) => ({
+        ...prev,
+        autoDetect: {
+          ...prev.autoDetect,
+          logs: [newLog, ...prev.autoDetect.logs].slice(0, 40),
+        },
+      }));
+      notify(
+        `Simulasi disimpan! ${created.type === 'pemasukan' ? '+' : '-'}${formatRupiah(created.amount)} (${parsed.source})`,
+        'reward',
+      );
+      return created;
+    },
+    [appendAutoDetectedTransaction, notify],
+  );
+
+  // Introspeksi & Balance Sheet
+  const updateIntrospection = useCallback((partial: Partial<IntrospectionState>) => {
+    setState((prev) => ({
+      ...prev,
+      introspection: {
+        ...prev.introspection,
+        ...partial,
+      },
+    }));
+  }, []);
+
+  const toggleAuditChecklist = useCallback((key: keyof AuditChecklistState) => {
+    setState((prev) => ({
+      ...prev,
+      introspection: {
+        ...prev.introspection,
+        checklist: {
+          ...prev.introspection.checklist,
+          [key]: !prev.introspection.checklist[key],
+        },
+      },
+    }));
+  }, []);
+
+  const saveBalanceSheetSnapshot = useCallback(
+    (input: {
+      monthKey: string;
+      assets: BalanceSheetAssets;
+      liabilities: number;
+      causeNote: string;
+      nextMonthFocus: string;
+    }): BalanceSheetSnapshot => {
+      const totalAssets =
+        input.assets.kasRekening +
+        input.assets.sahamIndeks +
+        input.assets.reksaDana +
+        input.assets.kripto +
+        input.assets.properti +
+        input.assets.lainnya;
+      const netWorth = totalAssets - Math.max(0, input.liabilities);
+      const snapshot: BalanceSheetSnapshot = {
+        id: generateId('bs'),
+        monthKey: input.monthKey,
+        snapshotDate: getTodayISO(),
+        assets: input.assets,
+        liabilities: Math.max(0, input.liabilities),
+        netWorth,
+        causeNote: input.causeNote.trim(),
+        nextMonthFocus: input.nextMonthFocus.trim(),
+      };
+
+      setState((prev) => {
+        const filtered = prev.introspection.snapshots.filter(
+          (s) => s.monthKey !== input.monthKey,
+        );
+        const nextSnapshots = [...filtered, snapshot].sort((a, b) =>
+          a.monthKey.localeCompare(b.monthKey),
+        );
+        return {
+          ...prev,
+          introspection: {
+            ...prev.introspection,
+            snapshots: nextSnapshots,
+          },
+          gamification: {
+            ...prev.gamification,
+            points: prev.gamification.points + 25,
+          },
+        };
+      });
+
+      notify('Snapshot Balance Sheet bulanan tersimpan! (+25 Poin)', 'reward');
+      return snapshot;
+    },
+    [notify],
+  );
+
+  const deleteBalanceSheetSnapshot = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        introspection: {
+          ...prev.introspection,
+          snapshots: prev.introspection.snapshots.filter((s) => s.id !== id),
+        },
+      }));
+      notify('Snapshot bulanan dihapus.', 'info');
+    },
+    [notify],
+  );
+
+  // Settings & Reset
+  const updateSettings = useCallback(
+    (partial: Partial<Settings>) => {
+      setState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, ...partial },
+      }));
+      notify('Pengaturan disimpan.');
+    },
+    [notify],
+  );
+
+  const resetToSeedData = useCallback(() => {
+    const fresh = createSeedState();
+    skipNextDiffRef.current = true;
+    setState(fresh);
+    setAllocationSuggestion(null);
+    setSimulatedBanner(null);
+    setDbSyncStatus('saving');
+    replaceAllUserDatabaseInSupabase(userId, fresh)
+      .then(() => {
+        lastSyncedStateRef.current = fresh;
+        setDbSyncStatus('saved');
+        setDbSyncError(null);
+        setDbLastSavedAt(new Date().toISOString());
+        notify('Data contoh berhasil dimuat ulang ke Supabase.');
+      })
+      .catch((err) => {
+        setDbSyncStatus('error');
+        setDbSyncError(err instanceof Error ? err.message : 'Gagal reset database.');
+        notify('Gagal mereset data di Supabase.', 'error');
+      });
+  }, [notify, userId]);
+
+  const clearAllData = useCallback(() => {
+    const empty = createEmptyState();
+    skipNextDiffRef.current = true;
+    setState(empty);
+    setAllocationSuggestion(null);
+    setSimulatedBanner(null);
+    setDbSyncStatus('saving');
+    replaceAllUserDatabaseInSupabase(userId, empty)
+      .then(() => {
+        lastSyncedStateRef.current = empty;
+        setDbSyncStatus('saved');
+        setDbSyncError(null);
+        setDbLastSavedAt(new Date().toISOString());
+        notify('Semua data di Supabase telah dihapus.');
+      })
+      .catch((err) => {
+        setDbSyncStatus('error');
+        setDbSyncError(err instanceof Error ? err.message : 'Gagal mengosongkan database.');
+        notify('Gagal menghapus data di Supabase.', 'error');
+      });
+  }, [notify, userId]);
+
+  const replaceState = useCallback(
+    (nextState: FinanceState, message?: string) => {
+      skipNextDiffRef.current = true;
+      setState(nextState);
+      setAllocationSuggestion(null);
+      setSimulatedBanner(null);
+      setDbSyncStatus('saving');
+      replaceAllUserDatabaseInSupabase(userId, nextState)
+        .then(() => {
+          lastSyncedStateRef.current = nextState;
+          setDbSyncStatus('saved');
+          setDbSyncError(null);
+          setDbLastSavedAt(new Date().toISOString());
+          if (message) notify(message, 'success');
+        })
+        .catch((err) => {
+          setDbSyncStatus('error');
+          setDbSyncError(err instanceof Error ? err.message : 'Gagal mengganti data di Supabase.');
+          notify('Gagal menyimpan data import ke Supabase.', 'error');
+        });
+    },
+    [notify, userId],
+  );
+
+  const value: FinanceContextValue = {
+    state,
+    activeTab,
+    setActiveTab,
+    workspaceMode,
+    setWorkspaceMode,
+    theme,
+    toggleTheme,
+    txFilterPreset,
+    clearTxFilterPreset,
+    navigateToTransactions,
+    transactionModal,
+    openTransactionModal,
+    closeTransactionModal,
+    allocationSuggestion,
+    dismissAllocationSuggestion,
+    applyAllocationSuggestion,
+    toasts,
+    notify,
+    dismissToast,
+    addWallet,
+    updateWallet,
+    deleteWallet,
+    addCategory,
+    updateCategory,
+    deleteCategory,
+    addTransaction,
+    updateTransaction,
+    deleteTransaction,
+    dueRecurringRules,
+    runRecurringRule,
+    runAllDueRecurring,
+    toggleRecurringRule,
+    deleteRecurringRule,
+    addProject,
+    updateProject,
+    deleteProject,
+    addInvoice,
+    updateInvoice,
+    deleteInvoice,
+    recordInvoicePayment,
+    addSinkingFund,
+    updateSinkingFund,
+    deleteSinkingFund,
+    adjustSinkingFund,
+    addTemplate,
+    deleteTemplate,
+    currentStreak: streakMeta.currentStreak,
+    loggedToday: streakMeta.loggedToday,
+    needsStreakFreeze: streakMeta.needsFreeze,
+    useStreakFreeze,
+    addChallenge,
+    incrementChallenge,
+    deleteChallenge,
+    claimChallenge,
+    addReward,
+    deleteReward,
+    depositRewardPocket,
+    depositToReward,
+    claimReward,
+    pendingAutoDetectCount,
+    simulatedBanner,
+    dismissSimulatedBanner,
+    updateAutoDetectSettings,
+    toggleAutoDetectSource,
+    simulateIncomingNotification,
+    approveDetectedLog,
+    ignoreDetectedLog,
+    clearResolvedDetectedLogs,
+    commitDemoAutoTransaction,
+    updateIntrospection,
+    toggleAuditChecklist,
+    saveBalanceSheetSnapshot,
+    deleteBalanceSheetSnapshot,
+    updateSettings,
+    resetToSeedData,
+    clearAllData,
+    replaceState,
+    userId,
+    dbSyncStatus,
+    dbSyncError,
+    dbLastSavedAt,
+    flushDbSync,
+  };
+
+  return <FinanceContext.Provider value={value}>{children}</FinanceContext.Provider>;
+};
+
+export function useFinance(): FinanceContextValue {
+  const ctx = useContext(FinanceContext);
+  if (!ctx) {
+    throw new Error('useFinance must be used inside FinanceProvider');
+  }
+  return ctx;
+}
