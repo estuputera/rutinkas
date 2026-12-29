@@ -117,7 +117,7 @@ function detectSource(payload: IncomingNotificationPayload): NotificationSourceI
   if (payload.sourceHint) return payload.sourceHint;
   const hay = `${payload.packageName ?? ''} ${payload.title ?? ''} ${payload.text}`.toLowerCase();
 
-  if (hay.includes('bni') || hay.includes('src.com.bni')) return 'BNI';
+  if (hay.includes('bni') || hay.includes('src.com.bni') || hay.includes('wondr')) return 'BNI';
   if (hay.includes('bca') || hay.includes('com.bca')) return 'BCA';
   if (hay.includes('mandiri') || hay.includes('livin') || hay.includes('bmri')) return 'Mandiri';
   if (hay.includes('bri') || hay.includes('brimo')) return 'BRI';

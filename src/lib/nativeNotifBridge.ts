@@ -29,12 +29,31 @@ export interface NotifListenerBridge {
   ) => Promise<() => void>;
 }
 
+interface CapacitorListenerHandle {
+  remove: () => Promise<void>;
+}
+
+interface RawCapacitorNotifPlugin {
+  checkPermission?: () => Promise<NotifPermissionStatus>;
+  openPermissionSettings?: () => Promise<void>;
+  openAppDetailsSettings?: () => Promise<void>;
+  openBatteryOptimizationSettings?: () => Promise<void>;
+  getPendingNotifications?: () => Promise<{ notifications?: CapturedBankNotification[] }>;
+  addListener?: (
+    eventName: string,
+    listenerFunc: (payload: CapturedBankNotification) => void,
+  ) => Promise<CapacitorListenerHandle> | CapacitorListenerHandle;
+  startListening?: (
+    onNotification: (payload: CapturedBankNotification) => void,
+  ) => Promise<() => void>;
+}
+
 interface CapacitorWindowLike {
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
     Plugins?: {
-      NotifListener?: NotifListenerBridge;
+      NotifListener?: RawCapacitorNotifPlugin;
     };
   };
 }
@@ -66,16 +85,89 @@ export function getNativeNotifBridge(): NotifListenerBridge | null {
   if (!isNativePlatform()) return null;
   try {
     const cap = (window as unknown as CapacitorWindowLike).Capacitor;
-    const plugin = cap?.Plugins?.NotifListener;
+    const raw = cap?.Plugins?.NotifListener;
     if (
-      plugin &&
-      typeof plugin.checkPermission === 'function' &&
-      typeof plugin.openPermissionSettings === 'function' &&
-      typeof plugin.startListening === 'function'
+      !raw ||
+      typeof raw.checkPermission !== 'function' ||
+      typeof raw.openPermissionSettings !== 'function'
     ) {
-      return plugin;
+      return null;
     }
-    return null;
+
+    // Jika plugin sudah menyediakan startListening langsung
+    if (typeof raw.startListening === 'function') {
+      return raw as NotifListenerBridge;
+    }
+
+    // Bungkus plugin Capacitor standar (addListener + getPendingNotifications)
+    if (typeof raw.addListener !== 'function') {
+      return null;
+    }
+
+    const checkPermission = raw.checkPermission.bind(raw);
+    const openPermissionSettings = raw.openPermissionSettings.bind(raw);
+    const openAppDetailsSettings =
+      typeof raw.openAppDetailsSettings === 'function'
+        ? raw.openAppDetailsSettings.bind(raw)
+        : undefined;
+    const openBatteryOptimizationSettings =
+      typeof raw.openBatteryOptimizationSettings === 'function'
+        ? raw.openBatteryOptimizationSettings.bind(raw)
+        : undefined;
+    const getPending =
+      typeof raw.getPendingNotifications === 'function'
+        ? raw.getPendingNotifications.bind(raw)
+        : undefined;
+    const addListener = raw.addListener.bind(raw);
+
+    return {
+      checkPermission,
+      openPermissionSettings,
+      openAppDetailsSettings,
+      openBatteryOptimizationSettings,
+      startListening: async (onNotification) => {
+        const drainPending = async () => {
+          if (!getPending) return;
+          try {
+            const res = await getPending();
+            const list = Array.isArray(res?.notifications) ? res.notifications : [];
+            for (const item of list) {
+              if (item && typeof item.text === 'string') {
+                onNotification(item);
+              }
+            }
+          } catch {
+            // abaikan jika gagal membaca antrean native
+          }
+        };
+
+        const handle = await Promise.resolve(
+          addListener('bankNotification', (payload) => {
+            if (payload && typeof payload.text === 'string') {
+              onNotification(payload);
+            }
+          }),
+        );
+
+        await drainPending();
+
+        const onVisibility = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            void drainPending();
+          }
+        };
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', onVisibility);
+        }
+
+        return () => {
+          if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', onVisibility);
+          }
+          void handle?.remove?.();
+        };
+      },
+    };
   } catch {
     return null;
   }

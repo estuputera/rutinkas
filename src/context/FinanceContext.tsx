@@ -48,6 +48,7 @@ import {
   loadOfflineQueue,
   saveOfflineQueue,
 } from '../lib/offlineQueue.ts';
+import { getNativeNotifBridge } from '../lib/nativeNotifBridge.ts';
 import {
   fetchAllFinanceDataFromSupabase,
   replaceAllUserDatabaseInSupabase,
@@ -1886,6 +1887,56 @@ export const FinanceProvider: React.FC<{
       notify,
     ],
   );
+
+  const seenNativeNotifIdsRef = useRef<Set<string>>(new Set());
+  const simulateNotifRef = useRef<
+    ((payload: IncomingNotificationPayload) => ParsedNotificationResult) | null
+  >(null);
+  simulateNotifRef.current = simulateIncomingNotification;
+
+  // Hubungkan pendengar notifikasi native Android (Capacitor NotificationListenerService)
+  useEffect(() => {
+    if (!state.autoDetect.enabled) return;
+    const bridge = getNativeNotifBridge();
+    if (!bridge) return;
+
+    let active = true;
+    let cleanup: (() => void) | undefined;
+
+    bridge
+      .startListening((captured) => {
+        if (!active) return;
+        if (captured.id && seenNativeNotifIdsRef.current.has(captured.id)) return;
+        if (captured.id) {
+          seenNativeNotifIdsRef.current.add(captured.id);
+          if (seenNativeNotifIdsRef.current.size > 200) {
+            const first = seenNativeNotifIdsRef.current.values().next().value;
+            if (first) seenNativeNotifIdsRef.current.delete(first);
+          }
+        }
+        simulateNotifRef.current?.({
+          packageName: captured.packageName,
+          title: captured.title,
+          text: captured.text,
+          postedAt: captured.postedAt,
+        });
+      })
+      .then((unsub) => {
+        if (!active) {
+          unsub();
+        } else {
+          cleanup = unsub;
+        }
+      })
+      .catch(() => {
+        // abaikan bila plugin native belum siap
+      });
+
+    return () => {
+      active = false;
+      cleanup?.();
+    };
+  }, [state.autoDetect.enabled]);
 
   const approveDetectedLog = useCallback(
     (logId: string, overrides?: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => {

@@ -56,17 +56,49 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Configure Android permissions & app icons
+      - name: Configure native Android plugin, permissions & app icons
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
-            sed -i -E 's|(<uses-permission android:name="android\.permission\.INTERNET"\s*/>)|\1\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />|' "$MANIFEST"
-          fi
+          # Copy native Java sources (MainActivity with safe-area insets + NotifListenerPlugin + NotificationListenerService)
+          mkdir -p android/app/src/main/java/com/sakuharian/app
+          cp native-android/java/com/sakuharian/app/*.java android/app/src/main/java/com/sakuharian/app/
 
-          # Replace default Capacitor icons with SakuHarian PWA icons (PIL or ImageMagick)
+          # Patch AndroidManifest.xml cleanly & generate crisp SakuHarian launcher icons
           python3 - <<'PY'
           import subprocess
           from pathlib import Path
+
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          xml = manifest_path.read_text(encoding="utf-8")
+
+          extra_perms = [
+              '<uses-permission android:name="android.permission.CAMERA" />',
+              '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+              '<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />',
+              '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+          ]
+          missing_perms = [p for p in extra_perms if p not in xml]
+          if missing_perms:
+              xml = xml.replace(
+                  "</manifest>",
+                  "    " + "\n    ".join(missing_perms) + "\n</manifest>",
+              )
+
+          service_block = """
+        <service
+            android:name=".SakuHarianNotifService"
+            android:label="SakuHarian Auto-Detect"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+"""
+          if "SakuHarianNotifService" not in xml:
+              xml = xml.replace("</application>", service_block + "    </application>")
+
+          manifest_path.write_text(xml, encoding="utf-8")
+          print("Patched AndroidManifest.xml with native NotificationListenerService & permissions.")
 
           src_any = Path("public/pwa-512x512.png")
           src_mask = Path("public/pwa-maskable-512x512.png")

@@ -44,6 +44,7 @@ export function AutoDetectView() {
     approveDetectedLog,
     ignoreDetectedLog,
     clearResolvedDetectedLogs,
+    notify,
   } = useFinance();
 
   const { autoDetect } = state;
@@ -72,16 +73,28 @@ export function AutoDetectView() {
       return;
     }
     let active = true;
-    bridge
-      .checkPermission()
-      .then((status) => {
-        if (active) setNativePerm(status);
-      })
-      .catch(() => {
-        if (active) setNativePerm({ granted: false, restrictedSettingsLikely: true });
-      });
+    const refreshPerm = () => {
+      bridge
+        .checkPermission()
+        .then((status) => {
+          if (active) setNativePerm(status);
+        })
+        .catch(() => {
+          if (active) setNativePerm({ granted: false, restrictedSettingsLikely: true });
+        });
+    };
+
+    refreshPerm();
+    const onFocus = () => refreshPerm();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshPerm();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [nativeMode]);
 
@@ -89,16 +102,23 @@ export function AutoDetectView() {
     action: 'permission' | 'app_details' | 'battery',
   ) => {
     const bridge = getNativeNotifBridge();
-    if (!bridge) return;
-    if (action === 'app_details') {
-      await (bridge.openAppDetailsSettings?.() ?? bridge.openPermissionSettings());
-    } else if (action === 'battery') {
-      await (bridge.openBatteryOptimizationSettings?.() ?? bridge.openPermissionSettings());
-    } else {
-      await bridge.openPermissionSettings();
+    if (!bridge) {
+      notify('Plugin native NotifListener belum tersedia di build APK ini.', 'info');
+      return;
     }
-    const updated = await bridge.checkPermission().catch(() => null);
-    if (updated) setNativePerm(updated);
+    try {
+      if (action === 'app_details') {
+        await (bridge.openAppDetailsSettings?.() ?? bridge.openPermissionSettings());
+      } else if (action === 'battery') {
+        await (bridge.openBatteryOptimizationSettings?.() ?? bridge.openPermissionSettings());
+      } else {
+        await bridge.openPermissionSettings();
+      }
+      const updated = await bridge.checkPermission().catch(() => null);
+      if (updated) setNativePerm(updated);
+    } catch {
+      notify('Tidak dapat membuka pengaturan sistem Android secara otomatis.', 'error');
+    }
   };
 
   const pendingLogs = useMemo(
@@ -238,6 +258,36 @@ export function AutoDetectView() {
           })}
         </div>
       </section>
+
+      {/* Status Izin Native Aktif */}
+      {nativeMode && nativePerm?.granted && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-emerald-300/80 bg-emerald-50/85 p-5 dark:border-emerald-800/70 dark:bg-emerald-950/30">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600/15 text-emerald-700 dark:text-emerald-300">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-emerald-950 dark:text-emerald-100">
+                Izin Akses Notifikasi Android Aktif
+              </h3>
+              <p className="mt-0.5 text-xs text-emerald-800/90 dark:text-emerald-200/90">
+                {nativePerm.batteryUnrestricted
+                  ? 'Layanan pendengar notifikasi bank & baterai Tanpa Batas sudah aktif sepenuhnya.'
+                  : 'Akses notifikasi sudah aktif. Disarankan setel baterai ke Tanpa Batas (Unrestricted) agar tidak dihentikan sistem.'}
+              </p>
+            </div>
+          </div>
+          {!nativePerm.batteryUnrestricted && (
+            <button
+              type="button"
+              onClick={() => void handleNativeAction('battery')}
+              className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              Atur Baterai Unrestricted
+            </button>
+          )}
+        </section>
+      )}
 
       {/* Panduan 2 Langkah Android 13+ (Hanya tampil di mode native saat izin belum aktif) */}
       {nativeMode && nativePerm && !nativePerm.granted && (
