@@ -1,0 +1,152 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build SakuHarian APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web bundle (Vite)
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+        run: npm run build
+
+      - name: Install Capacitor CLI & Android platform (ephemeral)
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+
+      - name: Generate Android project & sync web assets
+        run: |
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+
+      - name: Configure Android permissions & app icons
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
+            sed -i -E 's|(<uses-permission android:name="android\.permission\.INTERNET"\s*/>)|\1\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />|' "$MANIFEST"
+          fi
+
+          # Replace default Capacitor icons with SakuHarian PWA icons (PIL or ImageMagick)
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+
+          src_any = Path("public/pwa-512x512.png")
+          src_mask = Path("public/pwa-maskable-512x512.png")
+          if not src_mask.exists():
+              src_mask = src_any
+          res_dir = Path("android/app/src/main/res")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          def resize_save(src: Path, dst: Path, px: int):
+              try:
+                  from PIL import Image
+                  Image.open(src).convert("RGBA").resize((px, px), Image.LANCZOS).save(dst)
+              except Exception:
+                  subprocess.run(
+                      ["convert", str(src), "-resize", f"{px}x{px}", str(dst)],
+                      check=True,
+                  )
+
+          try:
+              for folder, px in sizes.items():
+                  out_dir = res_dir / folder
+                  if not out_dir.exists():
+                      continue
+                  resize_save(src_any, out_dir / "ic_launcher.png", px)
+                  resize_save(src_any, out_dir / "ic_launcher_round.png", px)
+                  resize_save(src_mask, out_dir / "ic_launcher_foreground.png", int(px * 2.25))
+              print("Generated crisp SakuHarian Android launcher icons.")
+          except Exception as e:
+              print("Skipping custom launcher icon resize:", e)
+          PY
+
+      - name: Build Android APK (Gradle)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/SakuHarian-android.apk
+          ls -lh release-apk/SakuHarian-android.apk
+
+      - name: Upload APK to GitHub Actions Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SakuHarian-android-apk
+          path: release-apk/SakuHarian-android.apk
+          retention-days: 30
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="apk-latest"
+          TITLE="SakuHarian Android APK (Terbaru)"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            TITLE="SakuHarian ${GITHUB_REF_NAME}"
+          fi
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILD_DATE="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          NOTES="Build otomatis SakuHarian Android APK dari commit \`${SHORT_SHA}\` (${BUILD_DATE}).
+
+          ### Cara Pasang di Android
+          1. Unduh file **SakuHarian-android.apk** di bagian Assets di bawah.
+          2. Buka file APK di HP Android Anda dan izinkan pemasangan dari sumber tidak dikenal (*Install unknown apps*).
+          3. Login menggunakan akun SakuHarian Anda."
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-apk/SakuHarian-android.apk --clobber
+            gh release edit "$TAG_NAME" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG_NAME" release-apk/SakuHarian-android.apk \
+              --title "$TITLE" \
+              --notes "$NOTES"
+          fi

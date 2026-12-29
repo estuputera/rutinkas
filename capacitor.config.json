@@ -1,0 +1,12 @@
+{
+  "appId": "com.sakuharian.app",
+  "appName": "SakuHarian",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#f4f6f9"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

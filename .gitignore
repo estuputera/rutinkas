@@ -8,6 +8,8 @@ coverage/
 .env.*
 !.env.example
 .vercel
+android/
+release-apk/
 *.zip
 sakuharian-backup*.json
 .aistudio/artifacts/brain/7a8176f2-cf9d-4380-9f14-43ef41568f14/
