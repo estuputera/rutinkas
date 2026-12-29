@@ -132,6 +132,7 @@ export interface SinkingFund {
 export type ThemeMode = 'light' | 'dark';
 
 export interface Settings {
+  displayName?: string;
   autoAllocationEnabled: boolean;
   taxAllocationPercent: number;
   equipmentAllocationPercent: number;
@@ -227,6 +228,9 @@ export interface GamificationState {
   challenges: Challenge[];
   rewards: SelfReward[];
   rewardPocketBalance: number;
+  linkedRewardType?: 'wallet' | 'fund';
+  linkedRewardWalletId?: string;
+  linkedRewardFundId?: string;
 }
 
 export type AutoDetectMode = 'tanya_dulu' | 'otomatis';
@@ -293,6 +297,23 @@ export interface RentVsBuyInputs {
   annualTaxAndMaintenancePct: number;
 }
 
+export type WishlistCoolingDays = 7 | 14 | 30;
+export type WishlistStatus = 'cooling' | 'bought' | 'cancelled';
+
+export interface WishlistItem {
+  id: string;
+  title: string;
+  estimatedPrice: number;
+  coolingDays: WishlistCoolingDays;
+  createdAt: string; // YYYY-MM-DD
+  unlockDate: string; // YYYY-MM-DD
+  categoryId?: string;
+  walletId?: string;
+  note?: string;
+  status: WishlistStatus;
+  decidedAt?: string;
+}
+
 export interface IntrospectionState {
   cutOffDay: number;
   spendingCapAmount: number;
@@ -304,6 +325,7 @@ export interface IntrospectionState {
   checklist: AuditChecklistState;
   rentVsBuy: RentVsBuyInputs;
   snapshots: BalanceSheetSnapshot[];
+  wishlistItems?: WishlistItem[];
 }
 
 export interface FinanceState {
@@ -334,6 +356,7 @@ export interface TransactionModalPreset {
   defaultProjectId?: string;
   defaultAmount?: number;
   defaultNote?: string;
+  defaultDate?: string;
 }
 
 export interface ToastItem {
@@ -341,6 +364,8 @@ export interface ToastItem {
   message: string;
   tone: 'success' | 'error' | 'info' | 'reward';
 }
+
+export type DbSyncStatus = 'saved' | 'saving' | 'offline' | 'error';
 
 export interface AllocationSuggestion {
   sourceAmount: number;

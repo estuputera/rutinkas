@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
   AlertTriangle,
@@ -15,10 +15,12 @@ import {
   getSupabaseClient,
   getSupabaseConfig,
   saveManualSupabaseConfig,
+  sendPasswordResetEmail,
   signInWithEmail,
   signOutSupabase,
   signUpWithEmail,
   testSupabaseConnection,
+  updateUserPassword,
   type SupabaseRuntimeConfig,
 } from '../../lib/supabase.ts';
 import {
@@ -55,6 +57,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   const [initialState, setInitialState] = useState<FinanceState | null>(null);
   const [loadingDb, setLoadingDb] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
+  const loadedUserIdRef = useRef<string | null>(null);
 
   // Setup config inputs (if .env not configured)
   const [urlInput, setUrlInput] = useState('');
@@ -62,10 +65,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   const [setupMsg, setSetupMsg] = useState<string | null>(null);
   const [testingSetup, setTestingSetup] = useState(false);
 
-  // Login / Register form
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  // Login / Register / Forgot / Recovery form
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
+  const [isRecoveringPassword, setIsRecoveringPassword] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authInfo, setAuthInfo] = useState<string | null>(null);
@@ -92,12 +98,25 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       setAuthReady(true);
     });
 
-    const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = client.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
-      setUser(nextSession?.user ?? null);
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveringPassword(true);
+        setAuthError(null);
+        setAuthInfo('Tautan terverifikasi! Silakan buat password baru untuk akun Anda.');
+      }
+      setUser((prev) => {
+        const nextUser = nextSession?.user ?? null;
+        if (prev && nextUser && prev.id === nextUser.id && prev.email === nextUser.email) {
+          return prev;
+        }
+        return nextUser;
+      });
       if (!nextSession?.user) {
+        loadedUserIdRef.current = null;
         setInitialState(null);
         setDbError(null);
+        setIsRecoveringPassword(false);
       }
     });
 
@@ -113,14 +132,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     try {
       const result = await fetchAllFinanceDataFromSupabase(uid);
       if (result.exists) {
+        loadedUserIdRef.current = uid;
         setInitialState(result.state);
       } else {
         // Pengguna baru: inisialisasi database relasional dengan data contoh awal
         const seed = createSeedState();
         await replaceAllUserDatabaseInSupabase(uid, seed);
+        loadedUserIdRef.current = uid;
         setInitialState(seed);
       }
     } catch (err) {
+      loadedUserIdRef.current = null;
       const msg =
         err instanceof Error
           ? err.message
@@ -132,13 +154,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     }
   }, []);
 
+  const currentUserId = user?.id ?? null;
+
   useEffect(() => {
-    if (!user) return;
-    void loadUserDatabase(user.id);
-  }, [user, loadUserDatabase]);
+    if (!currentUserId) return;
+    if (loadedUserIdRef.current === currentUserId) return;
+    void loadUserDatabase(currentUserId);
+  }, [currentUserId, loadUserDatabase]);
 
   const handleSignOut = useCallback(async () => {
     await signOutSupabase();
+    loadedUserIdRef.current = null;
     setUser(null);
     setInitialState(null);
   }, []);
@@ -165,6 +191,25 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     e.preventDefault();
     setAuthError(null);
     setAuthInfo(null);
+
+    if (mode === 'forgot') {
+      if (!email.trim()) {
+        setAuthError('Masukkan alamat email akun Anda terlebih dahulu.');
+        return;
+      }
+      setSubmitting(true);
+      const res = await sendPasswordResetEmail(email.trim());
+      setSubmitting(false);
+      if (res.error) {
+        setAuthError(res.error);
+      } else {
+        setAuthInfo(
+          'Tautan reset password telah dikirim ke email Anda. Cek kotak masuk atau folder spam, lalu buka tautan tersebut di perangkat ini.',
+        );
+      }
+      return;
+    }
+
     if (!email.trim() || password.length < 6) {
       setAuthError('Masukkan email yang valid dan password minimal 6 karakter.');
       return;
@@ -182,6 +227,31 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       }
     }
     setSubmitting(false);
+  };
+
+  const handlePasswordRecoverySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthInfo(null);
+    if (newPassword.length < 6) {
+      setAuthError('Password baru minimal harus 6 karakter.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setAuthError('Konfirmasi password baru tidak sama.');
+      return;
+    }
+    setSubmitting(true);
+    const res = await updateUserPassword(newPassword);
+    setSubmitting(false);
+    if (res.error) {
+      setAuthError(res.error);
+      return;
+    }
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setIsRecoveringPassword(false);
+    setAuthInfo(null);
   };
 
   // 1. Menunggu inisialisasi session
@@ -266,7 +336,100 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     );
   }
 
-  // 3. Belum login -> Tampilkan layar Login / Daftar
+  // 2b. Mode Reset Password Baru (setelah klik link email PASSWORD_RECOVERY)
+  if (isRecoveringPassword) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f4f6f9] p-4 dark:bg-slate-950">
+        <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 sm:p-8">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                Buat Password Baru
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {user?.email ?? 'Pemulihan akun SakuHarian'}
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handlePasswordRecoverySubmit} className="mt-5 space-y-3.5">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Password Baru
+              </label>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Ulangi Password Baru
+              </label>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="Ketik ulang password baru"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+            </div>
+
+            {authError && (
+              <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                {authError}
+              </p>
+            )}
+            {authInfo && (
+              <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                {authInfo}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>Simpan Password Baru</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsRecoveringPassword(false);
+                setAuthError(null);
+                setAuthInfo(null);
+              }}
+              className="w-full rounded-xl py-2 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+            >
+              Batal &amp; Lanjutkan ke Aplikasi
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. Belum login -> Tampilkan layar Login / Daftar / Lupa Password
   if (!user) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#f4f6f9] p-4 dark:bg-slate-950">
@@ -289,26 +452,37 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
             </div>
           </div>
 
-          <div className="mt-6 flex gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
-            {(['login', 'register'] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => {
-                  setMode(m);
-                  setAuthError(null);
-                  setAuthInfo(null);
-                }}
-                className={`flex-1 rounded-lg py-2 text-xs font-semibold transition-all ${
-                  mode === m
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-                }`}
-              >
-                {m === 'login' ? 'Masuk' : 'Daftar Akun'}
-              </button>
-            ))}
-          </div>
+          {mode !== 'forgot' ? (
+            <div className="mt-6 flex gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+              {(['login', 'register'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    setMode(m);
+                    setAuthError(null);
+                    setAuthInfo(null);
+                  }}
+                  className={`flex-1 rounded-lg py-2 text-xs font-semibold transition-all ${
+                    mode === m
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {m === 'login' ? 'Masuk' : 'Daftar Akun'}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-6 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-3 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+              <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                Reset Password Akun
+              </p>
+              <p className="mt-0.5 text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                Masukkan email terdaftar, lalu kami akan mengirimkan tautan untuk mengatur ulang password Anda.
+              </p>
+            </div>
+          )}
 
           <form onSubmit={handleAuthSubmit} className="mt-5 space-y-3.5">
             <div>
@@ -327,23 +501,41 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
                 />
               </div>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimal 6 karakter"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
+
+            {mode !== 'forgot' && (
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Password
+                  </label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('forgot');
+                        setAuthError(null);
+                        setAuthInfo(null);
+                      }}
+                      className="text-[11px] font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+                    >
+                      Lupa password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimal 6 karakter"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             {authError && (
               <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
@@ -362,8 +554,28 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
               className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{mode === 'login' ? 'Masuk ke Akun' : 'Buat Akun Baru'}</span>
+              <span>
+                {mode === 'login'
+                  ? 'Masuk ke Akun'
+                  : mode === 'register'
+                    ? 'Buat Akun Baru'
+                    : 'Kirim Tautan Reset'}
+              </span>
             </button>
+
+            {mode === 'forgot' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setAuthError(null);
+                  setAuthInfo(null);
+                }}
+                className="w-full rounded-xl py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                ← Kembali ke halaman Masuk
+              </button>
+            )}
           </form>
 
           <div className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">

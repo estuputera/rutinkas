@@ -523,3 +523,51 @@ export async function replaceAllUserDatabaseInSupabase(
     })(),
   ]);
 }
+
+const REALTIME_TABLES = [
+  'user_profiles',
+  'wallets',
+  'categories',
+  'projects',
+  'invoices',
+  'transactions',
+  'recurring_rules',
+  'sinking_funds',
+  'transaction_templates',
+] as const;
+
+export function subscribeFinanceRealtime(
+  userId: string,
+  onRemoteChange: (table: string) => void,
+): () => void {
+  const client = getSupabaseClient();
+  if (!client || !userId) return () => {};
+
+  const channelName = `sakuharian_sync_${userId}`;
+  let channel = client.channel(channelName);
+
+  for (const table of REALTIME_TABLES) {
+    channel = channel.on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table,
+        filter: `user_id=eq.${userId}`,
+      },
+      () => {
+        onRemoteChange(table);
+      },
+    );
+  }
+
+  channel.subscribe((status) => {
+    if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      console.warn('[SupabaseRealtime] Channel unavailable:', status);
+    }
+  });
+
+  return () => {
+    void client.removeChannel(channel);
+  };
+}

@@ -25,11 +25,13 @@ import {
   Sun,
   Trophy,
   Wallet,
+  WifiOff,
   X,
   Zap,
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext.tsx';
 import { useAuth } from '../auth/AuthGate.tsx';
+import { PWAInstallButton } from '../ui/PWAInstallButton.tsx';
 import type { NavTab, WorkspaceMode } from '../../types/finance.ts';
 
 interface NavItem {
@@ -73,6 +75,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     currentStreak,
     pendingAutoDetectCount,
     dbSyncStatus,
+    pendingQueueCount,
+    flushDbSync,
   } = useFinance();
   const { user: cloudUser } = useAuth();
 
@@ -162,7 +166,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-[#f4f6f9] text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100 lg:flex">
       {/* Desktop Collapsible Sidebar */}
       <aside
-        className={`hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:flex-col lg:border-r lg:border-slate-200/80 lg:bg-white lg:transition-[width] lg:duration-200 dark:lg:border-slate-800/80 dark:lg:bg-[#0b1120] ${sidebarWidthClass}`}
+        className={`no-print hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:flex-col lg:border-r lg:border-slate-200/80 lg:bg-white lg:transition-[width] lg:duration-200 dark:lg:border-slate-800/80 dark:lg:bg-[#0b1120] ${sidebarWidthClass}`}
       >
         <div
           className={`flex h-16 items-center border-b border-slate-100 dark:border-slate-800/80 ${
@@ -210,7 +214,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Menu utama">
+        <nav className="flex-1 space-y-1 overflow-y-auto overscroll-contain px-3 py-4" aria-label="Menu utama">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -292,6 +296,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="border-t border-slate-100 p-3 dark:border-slate-800/80">
           {!sidebarCollapsed ? (
             <div className="space-y-2.5">
+              <PWAInstallButton variant="compact" />
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -342,7 +347,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               transition={{ type: 'spring', stiffness: 380, damping: 36 }}
               className="absolute inset-y-0 left-0 flex w-72 max-w-[82vw] flex-col border-r border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]"
             >
-              <div className="flex h-16 items-center justify-between border-b border-slate-100 px-4 dark:border-slate-800">
+              <div className="pt-safe flex min-h-16 items-center justify-between border-b border-slate-100 px-4 dark:border-slate-800">
                 <div className="flex items-center gap-2.5">
                   <div className="h-8 w-8 shrink-0 overflow-hidden rounded-xl bg-[#171f2e] shadow-sm ring-1 ring-slate-200/70 dark:ring-slate-700/70">
                     <img
@@ -364,7 +369,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <nav className="flex-1 space-y-1 p-3">
+              <nav className="flex-1 space-y-1 overflow-y-auto overscroll-contain p-3">
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
@@ -385,7 +390,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   );
                 })}
               </nav>
-              <div className="border-t border-slate-100 p-4 dark:border-slate-800">
+              <div className="space-y-2.5 border-t border-slate-100 p-4 pb-safe dark:border-slate-800">
+                <PWAInstallButton variant="compact" />
                 <button
                   type="button"
                   onClick={toggleTheme}
@@ -412,7 +418,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Content Wrapper */}
       <div className={`flex min-h-screen flex-1 flex-col transition-[padding] duration-200 ${mainPadClass}`}>
         {/* Glassmorphic Header */}
-        <header className="glass-surface sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200/70 px-4 dark:border-slate-800/70 sm:px-6 lg:px-8">
+        <header className="no-print glass-surface pt-safe sticky top-0 z-20 flex min-h-16 items-center justify-between gap-4 border-b border-slate-200/70 px-4 dark:border-slate-800/70 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -434,24 +440,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => handleNavClick('pengaturan')}
+              onClick={() => {
+                if (dbSyncStatus === 'error' || dbSyncStatus === 'offline') {
+                  void flushDbSync();
+                } else {
+                  handleNavClick('pengaturan');
+                }
+              }}
               title={
                 dbSyncStatus === 'saving'
-                  ? 'Menyimpan ke Supabase...'
-                  : dbSyncStatus === 'error'
-                    ? 'Gagal menyimpan ke Supabase'
-                    : `Full Supabase aktif (${cloudUser.email})`
+                  ? 'Menyimpan perubahan ke Supabase...'
+                  : dbSyncStatus === 'offline'
+                    ? `Offline — ${pendingQueueCount > 0 ? `${pendingQueueCount} perubahan di antrean lokal. ` : ''}Klik untuk coba kirim ulang`
+                    : dbSyncStatus === 'error'
+                      ? 'Gagal sinkron ke Supabase. Klik untuk coba lagi'
+                      : `Tersimpan di Supabase (${state.settings.displayName || cloudUser.email})`
               }
-              className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                 dbSyncStatus === 'saving'
                   ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300'
-                  : dbSyncStatus === 'error'
-                    ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                    : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : dbSyncStatus === 'offline'
+                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                    : dbSyncStatus === 'error'
+                      ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
               }`}
             >
               {dbSyncStatus === 'saving' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : dbSyncStatus === 'offline' ? (
+                <WifiOff className="h-3.5 w-3.5" />
               ) : dbSyncStatus === 'error' ? (
                 <CloudOff className="h-3.5 w-3.5" />
               ) : (
@@ -460,9 +478,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span className="hidden xl:inline">
                 {dbSyncStatus === 'saving'
                   ? 'Menyimpan...'
-                  : dbSyncStatus === 'error'
-                    ? 'Error DB'
-                    : 'Supabase'}
+                  : dbSyncStatus === 'offline'
+                    ? 'Offline (Antrean Lokal)'
+                    : dbSyncStatus === 'error'
+                      ? 'Gagal Sinkron (Coba Lagi)'
+                      : 'Tersimpan'}
               </span>
             </button>
             <button
@@ -512,7 +532,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Animated Main Viewport */}
-        <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 pt-5 pb-28 sm:px-6 lg:px-8 lg:py-7 lg:pb-24">
+        <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 pt-5 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:py-7 lg:pb-24">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
@@ -528,7 +548,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Quick Add Floating Action Button (FAB) */}
-      <div className="fixed bottom-20 right-4 z-40 flex flex-col items-end gap-2.5 lg:bottom-7 lg:right-7">
+      <div className="no-print fab-safe-bottom fixed right-4 z-40 flex flex-col items-end gap-2.5 lg:right-7">
         <AnimatePresence>
           {fabOpen && (
             <motion.div
@@ -669,7 +689,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Glassmorphic Mobile Bottom Navigation */}
       <nav
-        className="glass-surface fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-200/80 px-1 pt-1.5 pb-safe dark:border-slate-800/80 lg:hidden"
+        className="no-print glass-surface fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-200/80 px-1 pt-1.5 pb-safe dark:border-slate-800/80 lg:hidden"
         aria-label="Navigasi bawah"
       >
         {NAV_ITEMS.filter((i) => MOBILE_BOTTOM_IDS.includes(i.id)).map((item) => {

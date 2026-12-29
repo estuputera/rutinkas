@@ -101,13 +101,17 @@ export function daysUntilDate(isoDate: string): number {
 
 export function advanceRecurringDate(isoDate: string, frequency: RecurringFrequency): string {
   const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
   const date = new Date(y, m - 1, d);
   if (frequency === 'mingguan') {
     date.setDate(date.getDate() + 7);
   } else if (frequency === 'bulanan') {
-    date.setMonth(date.getMonth() + 1);
+    const targetMonthIndex = m; // 0-indexed next month = m
+    const lastDayOfTarget = new Date(y, targetMonthIndex + 1, 0).getDate();
+    date.setFullYear(y, targetMonthIndex, Math.min(d, lastDayOfTarget));
   } else {
-    date.setFullYear(date.getFullYear() + 1);
+    const lastDayOfTarget = new Date(y + 1, m, 0).getDate();
+    date.setFullYear(y + 1, m - 1, Math.min(d, lastDayOfTarget));
   }
   const ny = date.getFullYear();
   const nm = String(date.getMonth() + 1).padStart(2, '0');
@@ -132,9 +136,9 @@ export function getTransferSubtypeLabel(subtype?: TransferSubtype): string {
   }
 }
 
-function escapeCsvCell(value: string | number | undefined): string {
+export function escapeCsvCell(value: string | number | undefined): string {
   const text = String(value ?? '');
-  if (text.includes(',') || text.includes('"') || text.includes('\n')) {
+  if (text.includes(',') || text.includes('"') || text.includes('\n') || text.includes('\r')) {
     return `"${text.replace(/"/g, '""')}"`;
   }
   return text;

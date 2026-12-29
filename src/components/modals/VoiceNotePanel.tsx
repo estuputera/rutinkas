@@ -72,6 +72,7 @@ export function VoiceNotePanel({ onSaved }: { onSaved: () => void }) {
   const [seconds, setSeconds] = useState(0);
   const [transcript, setTranscript] = useState('');
   const [speechSupported] = useState(() => Boolean(getSpeechRecognitionCtor()));
+  const [fallbackText, setFallbackText] = useState('');
   const [micNotice, setMicNotice] = useState('');
   const [isEditing, setIsEditing] = useState(false);
 
@@ -345,6 +346,13 @@ export function VoiceNotePanel({ onSaved }: { onSaved: () => void }) {
     (c) => c.workspace === editWorkspace && c.type === editType,
   );
 
+  useEffect(() => {
+    if (!transcript.trim()) return;
+    if (!eligibleCategories.some((c) => c.id === editCategoryId)) {
+      setEditCategoryId(eligibleCategories[0]?.id ?? '');
+    }
+  }, [eligibleCategories, editCategoryId, transcript]);
+
   const WAVE_HEIGHTS = [16, 28, 42, 24, 48, 32, 20, 40, 26, 18, 36, 22];
 
   return (
@@ -531,6 +539,48 @@ export function VoiceNotePanel({ onSaved }: { onSaved: () => void }) {
           </div>
         )}
       </div>
+
+      {/* Mode Fallback Teks Cepat saat Web Speech API tidak didukung */}
+      {!speechSupported && (
+        <div className="space-y-2.5 rounded-2xl border border-amber-200 bg-amber-50/75 p-3.5 dark:border-amber-900/60 dark:bg-amber-950/30">
+          <p className="text-[11px] font-medium leading-relaxed text-amber-900 dark:text-amber-200">
+            Browser atau WebView ini belum mendukung pengenalan suara otomatis. Ketik kalimat transaksi di bawah atau pilih contoh 1-klik:
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={fallbackText}
+              onChange={(e) => setFallbackText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && fallbackText.trim()) {
+                  e.preventDefault();
+                  const clean = fallbackText.trim();
+                  finalTextRef.current = clean;
+                  setTranscript(clean);
+                  setStatus('done');
+                  setMicNotice('');
+                }
+              }}
+              placeholder='Contoh: "beli kopi 25rb gopay"'
+              className="min-w-0 flex-1 rounded-xl border border-amber-300/80 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-amber-800 dark:bg-slate-900 dark:text-white"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const clean = fallbackText.trim();
+                if (!clean) return;
+                finalTextRef.current = clean;
+                setTranscript(clean);
+                setStatus('done');
+                setMicNotice('');
+              }}
+              className="shrink-0 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              Proses
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Mode Fallback / Contoh Panduan Ucap ("Coba Contoh VN") */}
       <div>

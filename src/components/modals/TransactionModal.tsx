@@ -29,6 +29,7 @@ import {
   getTodayISO,
   parseRupiahInput,
 } from '../../lib/format.ts';
+import { scanReceiptApi } from '../../lib/apiClient.ts';
 import {
   SAMPLE_RECEIPTS,
   buildFallbackReceiptResult,
@@ -170,6 +171,10 @@ export function TransactionModal() {
   const [tplIconKey, setTplIconKey] = useState<TransactionTemplate['iconKey']>('coffee');
 
   const isEdit = transactionModal?.mode === 'edit' && Boolean(transactionModal.transaction);
+  const walletsRef = useRef(state.wallets);
+  const categoriesRef = useRef(state.categories);
+  walletsRef.current = state.wallets;
+  categoriesRef.current = state.categories;
 
   useEffect(() => {
     if (!transactionModal) return;
@@ -215,41 +220,43 @@ export function TransactionModal() {
       setAmountInput(
         transactionModal.defaultAmount ? formatNumberInput(transactionModal.defaultAmount) : '',
       );
-      setDate(getTodayISO());
+      setDate(transactionModal.defaultDate ?? getTodayISO());
       setProjectId(transactionModal.defaultProjectId ?? '');
       setNote(transactionModal.defaultNote ?? '');
       setIsRecurring(false);
       setFrequency('bulanan');
 
-      const pribadiWallet = state.wallets.find((w) => w.workspace === 'pribadi');
-      const kerjaWallet = state.wallets.find((w) => w.workspace === 'pekerjaan');
+      const latestWallets = walletsRef.current;
+      const latestCategories = categoriesRef.current;
+      const pribadiWallet = latestWallets.find((w) => w.workspace === 'pribadi');
+      const kerjaWallet = latestWallets.find((w) => w.workspace === 'pekerjaan');
 
       if (initSub === 'talangan_kerja') {
-        setWalletId(transactionModal.defaultWalletId ?? pribadiWallet?.id ?? state.wallets[0]?.id ?? '');
-        setToWalletId(transactionModal.defaultToWalletId ?? kerjaWallet?.id ?? state.wallets[1]?.id ?? '');
+        setWalletId(transactionModal.defaultWalletId ?? pribadiWallet?.id ?? latestWallets[0]?.id ?? '');
+        setToWalletId(transactionModal.defaultToWalletId ?? kerjaWallet?.id ?? latestWallets[1]?.id ?? '');
       } else if (initSub === 'tarik_gaji' || initSub === 'reimbursement') {
-        setWalletId(transactionModal.defaultWalletId ?? kerjaWallet?.id ?? state.wallets[0]?.id ?? '');
-        setToWalletId(transactionModal.defaultToWalletId ?? pribadiWallet?.id ?? state.wallets[1]?.id ?? '');
+        setWalletId(transactionModal.defaultWalletId ?? kerjaWallet?.id ?? latestWallets[0]?.id ?? '');
+        setToWalletId(transactionModal.defaultToWalletId ?? pribadiWallet?.id ?? latestWallets[1]?.id ?? '');
       } else {
-        const wsWallet = state.wallets.find((w) => w.workspace === initWs) ?? state.wallets[0];
-        const altWallet = state.wallets.find((w) => w.id !== wsWallet?.id);
+        const wsWallet = latestWallets.find((w) => w.workspace === initWs) ?? latestWallets[0];
+        const altWallet = latestWallets.find((w) => w.id !== wsWallet?.id);
         setWalletId(transactionModal.defaultWalletId ?? wsWallet?.id ?? '');
         setToWalletId(transactionModal.defaultToWalletId ?? altWallet?.id ?? '');
       }
 
       if (initType !== 'transfer') {
-        const cat = state.categories.find((c) => c.type === initType && c.workspace === initWs);
+        const cat = latestCategories.find((c) => c.type === initType && c.workspace === initWs);
         setCategoryId(cat?.id ?? '');
       } else {
         setCategoryId('');
       }
 
-      setTplWalletId(pribadiWallet?.id ?? state.wallets[0]?.id ?? '');
+      setTplWalletId(pribadiWallet?.id ?? latestWallets[0]?.id ?? '');
       setTplCategoryId(
-        state.categories.find((c) => c.workspace === 'pribadi' && c.type === 'pengeluaran')?.id ?? '',
+        latestCategories.find((c) => c.workspace === 'pribadi' && c.type === 'pengeluaran')?.id ?? '',
       );
     }
-  }, [transactionModal, state.wallets, state.categories]);
+  }, [transactionModal]);
 
   const filteredCategories = useMemo(
     () =>
@@ -345,42 +352,22 @@ export function TransactionModal() {
       setScanPreviewUrl(dataUrl);
 
       try {
-        const res = await fetch('/api/scan-receipt', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            imageBase64: dataUrl,
-            mimeType: file.type || 'image/jpeg',
-          }),
-        });
-
-        const payload = (await res.json()) as {
-          mode?: 'ai' | 'fallback';
-          reason?: string;
-          error?: string;
-          data?: {
-            merchant: string;
-            date: string;
-            totalAmount: number;
-            suggestedCategory: string;
-            suggestedWorkspace: Workspace;
-            items: { name: string; qty: number; price: number }[];
-            confidence: 'tinggi' | 'sedang' | 'rendah';
-          };
-        };
+        const apiRes = await scanReceiptApi(dataUrl, file.type || 'image/jpeg');
+        const payload = apiRes.data;
 
         await new Promise((r) => window.setTimeout(r, 900));
 
-        if (payload.mode === 'ai' && payload.data) {
+        if (apiRes.ok && payload?.mode === 'ai' && payload.data) {
           applyScanResultToForm({
             ...payload.data,
             source: 'ai',
           });
         } else {
           const notice =
-            payload.reason === 'missing_key'
+            payload?.reason === 'missing_key'
               ? 'Mode Simulasi Pintar aktif (API Vision server belum dikonfigurasi) — hasil dapat diedit bebas sebelum disimpan.'
-              : payload.error ||
+              : payload?.error ||
+                apiRes.error ||
                 'Layanan OCR sementara tidak terjangkau, beralih ke Mode Simulasi Pintar.';
           applyScanResultToForm(buildFallbackReceiptResult(undefined, file.name, notice));
         }
@@ -420,6 +407,7 @@ export function TransactionModal() {
       categoryId: scanCategoryId || undefined,
       projectId: scanWorkspace === 'pekerjaan' && scanProjectId ? scanProjectId : undefined,
       note: scanMerchant.trim() || 'Belanja (Scan Nota)',
+      source: 'scan',
     });
     closeTransactionModal();
   };
@@ -436,6 +424,10 @@ export function TransactionModal() {
       return;
     }
     const altWallet = state.wallets.find((w) => w.id !== targetWallet)?.id;
+    if (smartParsed.type === 'transfer' && !altWallet) {
+      setError('Minimal perlu 2 dompet untuk mencatat transfer.');
+      return;
+    }
     setError('');
     setSmartFlashDone(true);
 
@@ -451,6 +443,7 @@ export function TransactionModal() {
         categoryId: smartParsed.type !== 'transfer' ? smartParsed.categoryId : undefined,
         projectId: smartParsed.projectId,
         note: smartParsed.note,
+        source: 'smart',
       });
       closeTransactionModal();
     }, 320);
@@ -467,6 +460,7 @@ export function TransactionModal() {
         walletId: tpl.walletId,
         categoryId: tpl.categoryId,
         note: tpl.note || tpl.label,
+        source: 'template',
       });
       closeTransactionModal();
     }, 280);
@@ -581,7 +575,7 @@ export function TransactionModal() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 32, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0b1120] sm:rounded-3xl"
+            className="relative max-h-[92dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-3xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0b1120] sm:rounded-3xl"
           >
             {/* Header */}
             <div className="sticky top-0 z-20 border-b border-slate-100 bg-white/95 px-5 pt-4 pb-3 backdrop-blur-md dark:border-slate-800 dark:bg-[#0b1120]/95 sm:px-6">
@@ -656,7 +650,7 @@ export function TransactionModal() {
               )}
             </div>
 
-            <div className="p-5 sm:p-6">
+            <div className="p-5 pb-safe-lg sm:p-6">
               <AnimatePresence mode="wait">
                 {/* TAB 1: SCAN NOTA (OCR + LASER BEAM ANIMATION) */}
                 {activeMode === 'scan' && !isEdit && (
@@ -1260,7 +1254,14 @@ export function TransactionModal() {
                             />
                             <select
                               value={tplWorkspace}
-                              onChange={(e) => setTplWorkspace(e.target.value as Workspace)}
+                              onChange={(e) => {
+                                const nextWs = e.target.value as Workspace;
+                                setTplWorkspace(nextWs);
+                                const firstCat = state.categories.find(
+                                  (c) => c.type === 'pengeluaran' && c.workspace === nextWs,
+                                );
+                                setTplCategoryId(firstCat?.id ?? '');
+                              }}
                               className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                             >
                               <option value="pribadi">Pribadi</option>

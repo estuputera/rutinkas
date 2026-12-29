@@ -1,7 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Download,
   Moon,
+  Pencil,
   Play,
   Plus,
   Radar,
@@ -10,13 +12,21 @@ import {
   Sun,
   Trash2,
   Upload,
+  User,
+  X,
 } from 'lucide-react';
+import { createEmptyState } from '../../data/seedData.ts';
 import { useFinance } from '../../context/FinanceContext.tsx';
+import { validateBackupApi } from '../../lib/apiClient.ts';
 import { formatDateID, formatRupiah } from '../../lib/format.ts';
+import { isValidFinanceStateShape } from '../../lib/offlineQueue.ts';
 import type { Category, FinanceState, Workspace } from '../../types/finance.ts';
+import { useAuth } from '../auth/AuthGate.tsx';
+import { ReassignDeleteModal } from '../modals/ReassignDeleteModal.tsx';
 import { SupabaseSyncPanel } from '../settings/SupabaseSyncPanel.tsx';
 import { CategoryBadgeIcon } from '../ui/CategoryIcon.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+import { PWAInstallButton } from '../ui/PWAInstallButton.tsx';
 
 const CAT_COLORS = [
   '#f43f5e',
@@ -29,7 +39,58 @@ const CAT_COLORS = [
   '#64748b',
 ];
 
+function normalizeImportedState(raw: FinanceState): FinanceState {
+  const base = createEmptyState();
+  return {
+    version: typeof raw.version === 'number' ? raw.version : base.version,
+    wallets: Array.isArray(raw.wallets) ? raw.wallets : base.wallets,
+    categories: Array.isArray(raw.categories) ? raw.categories : base.categories,
+    transactions: Array.isArray(raw.transactions) ? raw.transactions : base.transactions,
+    recurringRules: Array.isArray(raw.recurringRules) ? raw.recurringRules : base.recurringRules,
+    projects: Array.isArray(raw.projects) ? raw.projects : base.projects,
+    invoices: Array.isArray(raw.invoices) ? raw.invoices : base.invoices,
+    sinkingFunds: Array.isArray(raw.sinkingFunds) ? raw.sinkingFunds : base.sinkingFunds,
+    templates: Array.isArray(raw.templates) ? raw.templates : base.templates,
+    settings: {
+      ...base.settings,
+      ...(raw.settings && typeof raw.settings === 'object' ? raw.settings : {}),
+    },
+    gamification: {
+      ...base.gamification,
+      ...(raw.gamification && typeof raw.gamification === 'object' ? raw.gamification : {}),
+      loggedDates: Array.isArray(raw.gamification?.loggedDates) ? raw.gamification.loggedDates : base.gamification.loggedDates,
+      challenges: Array.isArray(raw.gamification?.challenges) ? raw.gamification.challenges : base.gamification.challenges,
+      rewards: Array.isArray(raw.gamification?.rewards) ? raw.gamification.rewards : base.gamification.rewards,
+    },
+    autoDetect: {
+      ...base.autoDetect,
+      ...(raw.autoDetect && typeof raw.autoDetect === 'object' ? raw.autoDetect : {}),
+      enabledSources: Array.isArray(raw.autoDetect?.enabledSources) ? raw.autoDetect.enabledSources : base.autoDetect.enabledSources,
+      logs: Array.isArray(raw.autoDetect?.logs) ? raw.autoDetect.logs : base.autoDetect.logs,
+    },
+    introspection: {
+      ...base.introspection,
+      ...(raw.introspection && typeof raw.introspection === 'object' ? raw.introspection : {}),
+      checklist: {
+        ...base.introspection.checklist,
+        ...(raw.introspection?.checklist && typeof raw.introspection.checklist === 'object'
+          ? raw.introspection.checklist
+          : {}),
+      },
+      rentVsBuy: {
+        ...base.introspection.rentVsBuy,
+        ...(raw.introspection?.rentVsBuy && typeof raw.introspection.rentVsBuy === 'object'
+          ? raw.introspection.rentVsBuy
+          : {}),
+      },
+      snapshots: Array.isArray(raw.introspection?.snapshots) ? raw.introspection.snapshots : base.introspection.snapshots,
+      wishlistItems: Array.isArray(raw.introspection?.wishlistItems) ? raw.introspection.wishlistItems : base.introspection.wishlistItems,
+    },
+  };
+}
+
 export function SettingsView() {
+  const { user: cloudUser } = useAuth();
   const {
     state,
     theme,
@@ -39,6 +100,8 @@ export function SettingsView() {
     updateAutoDetectSettings,
     updateSettings,
     addCategory,
+    updateCategory,
+    getCategoryUsage,
     deleteCategory,
     runRecurringRule,
     toggleRecurringRule,
@@ -51,6 +114,11 @@ export function SettingsView() {
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
+  const [displayName, setDisplayName] = useState(state.settings.displayName ?? '');
+  useEffect(() => {
+    setDisplayName(state.settings.displayName ?? '');
+  }, [state.settings.displayName]);
+
   const [taxPct, setTaxPct] = useState(String(state.settings.taxAllocationPercent));
   const [equipPct, setEquipPct] = useState(String(state.settings.equipmentAllocationPercent));
 
@@ -59,8 +127,70 @@ export function SettingsView() {
   const [newCatWs, setNewCatWs] = useState<Workspace>('pribadi');
   const [newCatColor, setNewCatColor] = useState(CAT_COLORS[0]);
 
+  const [editingCat, setEditingCat] = useState<Category | null>(null);
+  const [editCatName, setEditCatName] = useState('');
+  const [editCatType, setEditCatType] = useState<'pengeluaran' | 'pemasukan'>('pengeluaran');
+  const [editCatColor, setEditCatColor] = useState(CAT_COLORS[0]);
+
   const [confirmReset, setConfirmReset] = useState<'seed' | 'clear' | null>(null);
   const [catToDelete, setCatToDelete] = useState<Category | null>(null);
+
+  const catDeleteUsage = useMemo(
+    () =>
+      catToDelete
+        ? getCategoryUsage(catToDelete.id)
+        : { transactions: 0, recurringRules: 0, templates: 0, total: 0 },
+    [catToDelete, getCategoryUsage],
+  );
+
+  const catReplacementOptions = useMemo(() => {
+    if (!catToDelete) return [];
+    const sameTypeAndWs = state.categories.filter(
+      (c) =>
+        c.id !== catToDelete.id &&
+        c.type === catToDelete.type &&
+        c.workspace === catToDelete.workspace,
+    );
+    const sameType = state.categories.filter(
+      (c) => c.id !== catToDelete.id && c.type === catToDelete.type,
+    );
+    const pool =
+      sameTypeAndWs.length > 0
+        ? sameTypeAndWs
+        : sameType.length > 0
+          ? sameType
+          : state.categories.filter((c) => c.id !== catToDelete.id);
+
+    return pool.map((c) => ({
+      id: c.id,
+      label: `${c.name} (${c.workspace === 'pribadi' ? 'Pribadi' : 'Kerja'} · ${c.type === 'pemasukan' ? 'Masuk' : 'Keluar'})`,
+    }));
+  }, [catToDelete, state.categories]);
+
+  const handleSaveDisplayName = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = displayName.trim();
+    updateSettings({ displayName: cleaned || undefined });
+    setDisplayName(cleaned);
+  };
+
+  const openEditCategory = (cat: Category) => {
+    setEditingCat(cat);
+    setEditCatName(cat.name);
+    setEditCatType(cat.type);
+    setEditCatColor(cat.color);
+  };
+
+  const handleSaveEditCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCat || !editCatName.trim()) return;
+    updateCategory(editingCat.id, {
+      name: editCatName.trim(),
+      type: editCatType,
+      color: editCatColor,
+    });
+    setEditingCat(null);
+  };
 
   const handleSaveAllocation = (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,17 +233,37 @@ export function SettingsView() {
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Partial<FinanceState>;
-      if (
-        !parsed ||
-        !Array.isArray(parsed.wallets) ||
-        !Array.isArray(parsed.categories) ||
-        !Array.isArray(parsed.transactions)
-      ) {
+      const parsed = JSON.parse(text) as unknown;
+
+      // Utamakan validasi struktur lewat backend /api/validate-backup
+      const validationRes = await validateBackupApi(parsed);
+      if (validationRes.ok && validationRes.data?.ok) {
+        if (!isValidFinanceStateShape(parsed)) {
+          notify('Format file backup JSON tidak valid.', 'error');
+          return;
+        }
+        replaceState(
+          normalizeImportedState(parsed as FinanceState),
+          `Backup tervalidasi server & dipulihkan (${parsed.transactions.length} transaksi).`,
+        );
+        return;
+      }
+
+      // Jika server menolak (4xx), tampilkan alasan spesifik dari server
+      if (validationRes.status >= 400 && validationRes.status < 500) {
+        notify(validationRes.error || 'Struktur file backup JSON tidak valid.', 'error');
+        return;
+      }
+
+      // Fallback validasi skema di sisi klien bila server offline / tidak terjangkau
+      if (!isValidFinanceStateShape(parsed)) {
         notify('Format file backup JSON tidak valid.', 'error');
         return;
       }
-      replaceState(parsed as FinanceState, `Backup berhasil dipulihkan (${parsed.transactions.length} transaksi).`);
+      replaceState(
+        normalizeImportedState(parsed as FinanceState),
+        `Backup dipulihkan dengan validasi lokal (${parsed.transactions.length} transaksi).`,
+      );
     } catch {
       notify('Gagal membaca file JSON backup.', 'error');
     }
@@ -121,6 +271,44 @@ export function SettingsView() {
 
   return (
     <div className="max-w-4xl space-y-6">
+      {/* 00. Profil Pengguna (disimpan di user_profiles.settings JSONB) */}
+      <section className="bento-card p-5 sm:p-6">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+            <User className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              Profil Pengguna
+            </h2>
+            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+              {cloudUser.email}
+            </p>
+          </div>
+        </div>
+        <form onSubmit={handleSaveDisplayName} className="mt-4 flex flex-wrap items-end gap-3">
+          <div className="min-w-[200px] flex-1">
+            <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+              Nama Tampilan
+            </label>
+            <input
+              type="text"
+              maxLength={60}
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="Contoh: Budi Santoso"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+          </div>
+          <button
+            type="submit"
+            className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 sm:text-sm"
+          >
+            Simpan Nama
+          </button>
+        </form>
+      </section>
+
       {/* 0. Tema Tampilan (Light / Dark Mode) */}
       <section className="bento-card flex flex-wrap items-center justify-between gap-4 p-5 sm:p-6">
         <div className="flex items-center gap-3.5">
@@ -144,6 +332,9 @@ export function SettingsView() {
           {theme === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
         </button>
       </section>
+
+      {/* 0a. Pasang Aplikasi (PWA) */}
+      <PWAInstallButton variant="card" />
 
       {/* 0b. Pintasan Deteksi Otomatis Notifikasi */}
       <section className="bento-card flex flex-wrap items-center justify-between gap-4 p-5 sm:p-6">
@@ -221,6 +412,7 @@ export function SettingsView() {
             </label>
             <input
               type="number"
+              inputMode="numeric"
               min={0}
               max={100}
               value={taxPct}
@@ -234,6 +426,7 @@ export function SettingsView() {
             </label>
             <input
               type="number"
+              inputMode="numeric"
               min={0}
               max={100}
               value={equipPct}
@@ -258,7 +451,7 @@ export function SettingsView() {
           Kategori Transaksi
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Tambahkan atau hapus kategori sesuai kebutuhan harian pribadi maupun operasional proyek.
+          Tambah, ubah, atau hapus kategori (dengan opsi pindah/gabung transaksi) sesuai kebutuhan.
         </p>
 
         <form onSubmit={handleAddCategory} className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
@@ -336,14 +529,26 @@ export function SettingsView() {
                           · {cat.type === 'pemasukan' ? 'Masuk' : 'Keluar'}
                         </span>
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setCatToDelete(cat)}
-                        className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                        aria-label={`Hapus ${cat.name}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditCategory(cat)}
+                          className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                          aria-label={`Ubah ${cat.name}`}
+                          title="Ubah kategori"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCatToDelete(cat)}
+                          className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                          aria-label={`Hapus ${cat.name}`}
+                          title="Hapus kategori"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -507,16 +712,131 @@ export function SettingsView() {
         }}
       />
 
-      <ConfirmDialog
+      {/* Modal Edit Kategori */}
+      <AnimatePresence>
+        {editingCat && (
+          <div
+            className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-cat-title"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-slate-950/55 backdrop-blur-xs"
+              onClick={() => setEditingCat(null)}
+            />
+            <motion.form
+              initial={{ opacity: 0, y: 24, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 18, scale: 0.96 }}
+              onSubmit={handleSaveEditCategory}
+              className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-3xl border border-slate-200 bg-white p-6 pb-safe-lg shadow-2xl dark:border-slate-800 dark:bg-[#0b1120] sm:rounded-3xl sm:pb-6"
+            >
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h3
+                  id="edit-cat-title"
+                  className="text-base font-bold text-slate-900 dark:text-white"
+                >
+                  Edit Kategori
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingCat(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label="Tutup modal edit kategori"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3.5">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Nama Kategori
+                  </label>
+                  <input
+                    required
+                    value={editCatName}
+                    onChange={(e) => setEditCatName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Tipe Transaksi
+                  </label>
+                  <select
+                    value={editCatType}
+                    onChange={(e) =>
+                      setEditCatType(e.target.value as 'pengeluaran' | 'pemasukan')
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="pengeluaran">Pengeluaran</option>
+                    <option value="pemasukan">Pemasukan</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Warna
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {CAT_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setEditCatColor(c)}
+                        className={`h-7 w-7 rounded-full transition-transform ${
+                          editCatColor === c
+                            ? 'scale-110 ring-2 ring-slate-900 ring-offset-2 dark:ring-white dark:ring-offset-slate-900'
+                            : 'hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: c }}
+                        aria-label={`Pilih warna ${c}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setEditingCat(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 sm:text-sm"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 sm:text-sm"
+                >
+                  Simpan Perubahan
+                </button>
+              </div>
+            </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+
+      <ReassignDeleteModal
         open={Boolean(catToDelete)}
-        title="Hapus kategori?"
-        description={`Kategori "${catToDelete?.name}" akan dihapus permanen (hanya jika belum digunakan di riwayat transaksi).`}
-        confirmLabel="Hapus"
-        destructive
+        entityLabel="kategori"
+        itemName={catToDelete?.name ?? ''}
+        usage={catDeleteUsage}
+        options={catReplacementOptions}
+        note="Seluruh transaksi, jadwal berulang, dan template terkait akan dipindahkan otomatis ke kategori pengganti."
         onCancel={() => setCatToDelete(null)}
-        onConfirm={() => {
-          if (catToDelete) deleteCategory(catToDelete.id);
-          setCatToDelete(null);
+        onConfirm={(replacementId) => {
+          if (catToDelete) {
+            const ok = deleteCategory(catToDelete.id, replacementId);
+            if (ok) setCatToDelete(null);
+          }
         }}
       />
     </div>

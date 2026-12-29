@@ -1,13 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, Info, Sparkles, X } from 'lucide-react';
-import { useFinance } from '../../context/FinanceContext.tsx';
+import { useToast } from '../../context/ToastContext.tsx';
 
 export function ToastContainer() {
-  const { toasts, dismissToast } = useFinance();
+  const { toasts, dismissToast } = useToast();
 
   return (
     <div
-      className="fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2 lg:bottom-7 lg:left-6 lg:translate-x-0 lg:items-start"
+      className="no-print fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2 lg:bottom-7 lg:left-6 lg:translate-x-0 lg:items-start"
       aria-live="polite"
     >
       <AnimatePresence>

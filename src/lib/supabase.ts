@@ -1,30 +1,12 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
-import type { FinanceState } from '../types/finance.ts';
+import { testSupabaseApi } from './apiClient.ts';
 
 export const SUPABASE_CONFIG_KEY = 'sakuharian_supabase_config_v1';
-export const SUPABASE_AUTO_SYNC_KEY = 'sakuharian_supabase_autosync_v1';
 
 export interface SupabaseRuntimeConfig {
   url: string;
   anonKey: string;
   source: 'env' | 'manual';
-}
-
-export interface RemoteSnapshotMeta {
-  updatedAt: string;
-  version: number;
-  deviceLabel: string | null;
-  txCount: number;
-  walletCount: number;
-}
-
-export interface SyncHistoryItem {
-  id: string;
-  action: 'push' | 'pull' | 'auto_push';
-  device_label: string | null;
-  tx_count: number;
-  wallet_count: number;
-  created_at: string;
 }
 
 let cachedClient: SupabaseClient | null = null;
@@ -91,15 +73,6 @@ export function getSupabaseClient(): SupabaseClient | null {
   return cachedClient;
 }
 
-export function getDeviceLabel(): string {
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  if (/android/i.test(ua)) return 'Android Browser';
-  if (/iphone|ipad/i.test(ua)) return 'iOS Browser';
-  if (/windows/i.test(ua)) return 'Windows Web';
-  if (/macintosh/i.test(ua)) return 'Mac Web';
-  return 'Web Browser';
-}
-
 export async function testSupabaseConnection(
   url: string,
   anonKey: string,
@@ -112,47 +85,35 @@ export async function testSupabaseConnection(
   const cleanUrl = url.trim().replace(/\/+$/, '');
   const cleanKey = anonKey.trim();
 
-  // Utamakan proxy backend /api/supabase/test jika tersedia
-  try {
-    const res = await fetch('/api/supabase/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: cleanUrl, anonKey: cleanKey }),
-    });
-    if (res.headers.get('content-type')?.includes('application/json')) {
-      const data = (await res.json()) as {
-        ok?: boolean;
-        reachable?: boolean;
-        schemaReady?: boolean;
-        message?: string;
-      };
-      if (typeof data.ok === 'boolean' && typeof data.message === 'string') {
-        return {
-          ok: data.ok,
-          reachable: Boolean(data.reachable),
-          schemaReady: Boolean(data.schemaReady),
-          message: data.message,
-        };
-      }
-    }
-  } catch {
-    // Fallback ke cek langsung dari browser (misal hosting statis tanpa Express)
+  // Utamakan proxy backend /api/supabase/test melalui API client terpusat
+  const backendRes = await testSupabaseApi(cleanUrl, cleanKey);
+  if (backendRes.data && typeof backendRes.data.ok === 'boolean' && typeof backendRes.data.message === 'string') {
+    return {
+      ok: backendRes.data.ok,
+      reachable: Boolean(backendRes.data.reachable),
+      schemaReady: Boolean(backendRes.data.schemaReady),
+      message: backendRes.data.message,
+    };
   }
 
+  // Fallback langsung ke REST API Supabase (tabel relasional aktif: user_profiles)
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), 8_000);
   try {
-    const res = await fetch(`${cleanUrl}/rest/v1/user_finance_states?select=user_id&limit=1`, {
+    const res = await fetch(`${cleanUrl}/rest/v1/user_profiles?select=user_id&limit=1`, {
       method: 'GET',
       headers: {
         apikey: cleanKey,
         Authorization: `Bearer ${cleanKey}`,
       },
+      signal: controller.signal,
     });
     if (res.ok || res.status === 401 || res.status === 403) {
       return {
         ok: true,
         reachable: true,
         schemaReady: true,
-        message: 'Terhubung ke Supabase! Silakan login untuk sinkronisasi data.',
+        message: 'Terhubung ke Supabase! Silakan login untuk mengakses 9 tabel relasional terproteksi RLS.',
       };
     }
     if (res.status === 404) {
@@ -160,7 +121,8 @@ export async function testSupabaseConnection(
         ok: false,
         reachable: true,
         schemaReady: false,
-        message: 'Tabel user_finance_states belum ditemukan. Jalankan supabase/schema.sql di SQL Editor.',
+        message:
+          'Tabel relasional (user_profiles, wallets, transactions, dll.) belum ditemukan. Jalankan supabase/schema.sql di SQL Editor.',
       };
     }
     return {
@@ -169,13 +131,18 @@ export async function testSupabaseConnection(
       schemaReady: false,
       message: `Supabase merespons HTTP ${res.status}. Periksa URL dan Anon Key.`,
     };
-  } catch {
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
       ok: false,
       reachable: false,
       schemaReady: false,
-      message: 'Tidak dapat terhubung ke URL Supabase tersebut.',
+      message: isAbort
+        ? 'Koneksi ke Supabase melebihi batas waktu.'
+        : 'Tidak dapat terhubung ke URL Supabase tersebut.',
     };
+  } finally {
+    globalThis.clearTimeout(timer);
   }
 }
 
@@ -186,6 +153,38 @@ export async function getCurrentSession(): Promise<Session | null> {
   return data.session ?? null;
 }
 
+export function translateAuthError(rawMessage: string): string {
+  const msg = rawMessage.toLowerCase();
+  if (msg.includes('invalid login credentials') || msg.includes('invalid credentials')) {
+    return 'Email atau password salah. Periksa kembali lalu coba lagi.';
+  }
+  if (msg.includes('email not confirmed')) {
+    return 'Email belum diverifikasi. Silakan cek kotak masuk atau folder spam Anda.';
+  }
+  if (msg.includes('user already registered') || msg.includes('already exists')) {
+    return 'Email ini sudah terdaftar. Silakan masuk atau gunakan fitur Lupa Password.';
+  }
+  if (msg.includes('password should be at least') || msg.includes('weak password')) {
+    return 'Password terlalu pendek. Gunakan minimal 6 karakter.';
+  }
+  if (msg.includes('new password should be different')) {
+    return 'Password baru harus berbeda dari password sebelumnya.';
+  }
+  if (msg.includes('rate limit') || msg.includes('too many requests') || msg.includes('security purposes')) {
+    return 'Terlalu banyak percobaan dalam waktu singkat. Tunggu sebentar lalu coba lagi.';
+  }
+  if (msg.includes('invalid email') || msg.includes('unable to validate email')) {
+    return 'Format email tidak valid. Pastikan penulisan email sudah benar.';
+  }
+  if (msg.includes('token has expired') || msg.includes('otp expired') || msg.includes('link is invalid')) {
+    return 'Tautan reset password sudah kedaluwarsa. Silakan minta tautan baru.';
+  }
+  if (msg.includes('network') || msg.includes('failed to fetch')) {
+    return 'Tidak dapat menghubungi server autentikasi. Periksa koneksi internet Anda.';
+  }
+  return rawMessage;
+}
+
 export async function signInWithEmail(
   email: string,
   password: string,
@@ -193,7 +192,7 @@ export async function signInWithEmail(
   const client = getSupabaseClient();
   if (!client) return { user: null, error: 'Supabase belum dikonfigurasi.' };
   const { data, error } = await client.auth.signInWithPassword({ email, password });
-  if (error) return { user: null, error: error.message };
+  if (error) return { user: null, error: translateAuthError(error.message) };
   return { user: data.user, error: null };
 }
 
@@ -206,7 +205,9 @@ export async function signUpWithEmail(
     return { user: null, needsConfirmation: false, error: 'Supabase belum dikonfigurasi.' };
   }
   const { data, error } = await client.auth.signUp({ email, password });
-  if (error) return { user: null, needsConfirmation: false, error: error.message };
+  if (error) {
+    return { user: null, needsConfirmation: false, error: translateAuthError(error.message) };
+  }
   return {
     user: data.user,
     needsConfirmation: Boolean(data.user && !data.session),
@@ -214,156 +215,32 @@ export async function signUpWithEmail(
   };
 }
 
+export async function sendPasswordResetEmail(
+  email: string,
+): Promise<{ error: string | null }> {
+  const client = getSupabaseClient();
+  if (!client) return { error: 'Supabase belum dikonfigurasi.' };
+  const redirectTo =
+    typeof window !== 'undefined' ? window.location.origin : undefined;
+  const { error } = await client.auth.resetPasswordForEmail(email, {
+    redirectTo,
+  });
+  if (error) return { error: translateAuthError(error.message) };
+  return { error: null };
+}
+
+export async function updateUserPassword(
+  newPassword: string,
+): Promise<{ error: string | null }> {
+  const client = getSupabaseClient();
+  if (!client) return { error: 'Supabase belum dikonfigurasi.' };
+  const { error } = await client.auth.updateUser({ password: newPassword });
+  if (error) return { error: translateAuthError(error.message) };
+  return { error: null };
+}
+
 export async function signOutSupabase(): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
   await client.auth.signOut();
-}
-
-export async function getRemoteSnapshotMeta(userId: string): Promise<RemoteSnapshotMeta | null> {
-  const client = getSupabaseClient();
-  if (!client) return null;
-  const { data, error } = await client
-    .from('user_finance_states')
-    .select('updated_at, version, device_label, tx_count, wallet_count')
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (error || !data) return null;
-  return {
-    updatedAt: data.updated_at as string,
-    version: (data.version as number) ?? 1,
-    deviceLabel: (data.device_label as string | null) ?? null,
-    txCount: (data.tx_count as number) ?? 0,
-    walletCount: (data.wallet_count as number) ?? 0,
-  };
-}
-
-export async function pushFinanceStateToSupabase(
-  userId: string,
-  state: FinanceState,
-  action: 'push' | 'auto_push' = 'push',
-): Promise<{ ok: boolean; updatedAt?: string; error?: string }> {
-  const client = getSupabaseClient();
-  if (!client) return { ok: false, error: 'Supabase belum dikonfigurasi.' };
-
-  const deviceLabel = getDeviceLabel();
-  const txCount = state.transactions.length;
-  const walletCount = state.wallets.length;
-
-  const { data, error } = await client
-    .from('user_finance_states')
-    .upsert(
-      {
-        user_id: userId,
-        state,
-        version: state.version ?? 1,
-        device_label: deviceLabel,
-        tx_count: txCount,
-        wallet_count: walletCount,
-      },
-      { onConflict: 'user_id' },
-    )
-    .select('updated_at')
-    .single();
-
-  if (error) {
-    return { ok: false, error: error.message };
-  }
-
-  // Mirror riwayat transaksi terbaru (opsional, tidak menggagalkan push utama)
-  if (state.transactions.length > 0) {
-    const mirrorRows = state.transactions.slice(0, 500).map((tx) => ({
-      id: tx.id,
-      user_id: userId,
-      tx_date: tx.date,
-      amount: Math.round(tx.amount),
-      tx_type: tx.type,
-      workspace: tx.workspace,
-      wallet_id: tx.walletId ?? null,
-      category_id: tx.categoryId ?? null,
-      project_id: tx.projectId ?? null,
-      note: tx.note ?? '',
-      source: tx.source ?? 'manual',
-    }));
-    await client
-      .from('transactions_mirror')
-      .upsert(mirrorRows, { onConflict: 'user_id,id' })
-      .then(() => undefined, () => undefined);
-  }
-
-  // Catat log sinkronisasi singkat (hanya saat push manual atau sukses)
-  await client
-    .from('sync_history')
-    .insert({
-      user_id: userId,
-      action,
-      device_label: deviceLabel,
-      tx_count: txCount,
-      wallet_count: walletCount,
-    })
-    .then(() => undefined, () => undefined);
-
-  return { ok: true, updatedAt: data?.updated_at as string | undefined };
-}
-
-export async function pullFinanceStateFromSupabase(
-  userId: string,
-): Promise<{
-  ok: boolean;
-  state?: FinanceState;
-  updatedAt?: string;
-  error?: string;
-}> {
-  const client = getSupabaseClient();
-  if (!client) return { ok: false, error: 'Supabase belum dikonfigurasi.' };
-
-  const { data, error } = await client
-    .from('user_finance_states')
-    .select('state, updated_at, tx_count, wallet_count')
-    .eq('user_id', userId)
-    .maybeSingle();
-
-  if (error) return { ok: false, error: error.message };
-  if (!data || !data.state) {
-    return { ok: false, error: 'Belum ada data tersimpan di Supabase untuk akun ini.' };
-  }
-
-  const candidate = data.state as Partial<FinanceState>;
-  if (
-    !Array.isArray(candidate.wallets) ||
-    !Array.isArray(candidate.categories) ||
-    !Array.isArray(candidate.transactions)
-  ) {
-    return { ok: false, error: 'Format data di cloud tidak sesuai.' };
-  }
-
-  await client
-    .from('sync_history')
-    .insert({
-      user_id: userId,
-      action: 'pull',
-      device_label: getDeviceLabel(),
-      tx_count: candidate.transactions.length,
-      wallet_count: candidate.wallets.length,
-    })
-    .then(() => undefined, () => undefined);
-
-  return {
-    ok: true,
-    state: candidate as FinanceState,
-    updatedAt: data.updated_at as string,
-  };
-}
-
-export async function fetchSyncHistory(userId: string): Promise<SyncHistoryItem[]> {
-  const client = getSupabaseClient();
-  if (!client) return [];
-  const { data, error } = await client
-    .from('sync_history')
-    .select('id, action, device_label, tx_count, wallet_count, created_at')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(6);
-  if (error || !data) return [];
-  return data as SyncHistoryItem[];
 }

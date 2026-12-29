@@ -12,6 +12,8 @@ import {
   Flame,
   Mic,
   Radar,
+  ShieldCheck,
+  Sparkles,
   Trophy,
   Wallet as WalletIcon,
 } from 'lucide-react';
@@ -32,8 +34,10 @@ import {
 import { useFinance } from '../../context/FinanceContext.tsx';
 import {
   computeCashFlowTrend,
+  computeDailySafeToSpend,
   computeExpenseBreakdown,
   computeMonthlySummary,
+  computeSurvivalRunway,
   filterTransactionsByWorkspace,
   getCategoryMonthlySpent,
   getEffectiveInvoiceStatus,
@@ -118,6 +122,27 @@ export function DashboardView() {
         workspaceMode,
       ),
     [state.transactions, state.categories, selectedMonth, workspaceMode],
+  );
+
+  const dailySafe = useMemo(
+    () =>
+      computeDailySafeToSpend(
+        state.transactions,
+        state.recurringRules,
+        state.introspection.spendingCapAmount,
+        state.introspection.spendingCapWalletId,
+      ),
+    [
+      state.transactions,
+      state.recurringRules,
+      state.introspection.spendingCapAmount,
+      state.introspection.spendingCapWalletId,
+    ],
+  );
+
+  const survivalRunway = useMemo(
+    () => computeSurvivalRunway(state.wallets, state.transactions),
+    [state.wallets, state.transactions],
   );
 
   const walletMap = useMemo(
@@ -374,6 +399,207 @@ export function DashboardView() {
           </p>
         </motion.div>
       </motion.section>
+
+      {/* Aman Jajan Hari Ini (Daily Safe-to-Spend) & Survival Runway */}
+      {workspaceMode === 'pekerjaan' ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/80 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-[#0b1120] dark:text-slate-400">
+          <div className="flex items-center gap-2.5">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>
+              Indikator <strong>Aman Jajan Hari Ini</strong> &amp; <strong>Survival Runway</strong> khusus menghitung arus kas pribadi.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('introspeksi')}
+            className="whitespace-nowrap font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+          >
+            Buka Introspeksi →
+          </button>
+        </div>
+      ) : (
+        <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Daily Safe-to-Spend Card */}
+          <div
+            className={`bento-card relative overflow-hidden p-5 lg:col-span-7 ${
+              dailySafe.configured && dailySafe.isDeficit
+                ? 'border-amber-200/90 bg-gradient-to-br from-amber-50/70 via-white to-slate-50 dark:border-amber-900/60 dark:from-amber-950/25 dark:via-[#0b1120] dark:to-[#0b1120]'
+                : 'border-emerald-200/80 bg-gradient-to-br from-emerald-50/80 via-white to-teal-50/50 dark:border-emerald-900/60 dark:from-emerald-950/30 dark:via-[#0b1120] dark:to-teal-950/20'
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                    dailySafe.configured && dailySafe.isDeficit
+                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                      : 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20'
+                  }`}
+                >
+                  <Sparkles className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Aman Jajan Hari Ini
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {dailySafe.configured
+                      ? `Sisa ${dailySafe.daysLeftInclusive} hari di ${formatMonthLabel(dailySafe.monthKey)} (termasuk hari ini)`
+                      : 'Atur batas belanja bulanan agar jatah harian terhitung otomatis'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('introspeksi')}
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200/80 bg-white/90 px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                {dailySafe.configured ? 'Ubah Spending Cap' : 'Atur Spending Cap'}
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+
+            {!dailySafe.configured ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-emerald-200 bg-white/70 px-4 py-3.5 dark:border-emerald-900/70 dark:bg-slate-900/40">
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  Spending Cap pribadi belum diatur. Tetapkan batas belanja bulanan untuk melihat jatah aman harianmu.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('introspeksi')}
+                  className="whitespace-nowrap rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700"
+                >
+                  Ke Introspeksi
+                </button>
+              </div>
+            ) : (
+              <div className="mt-4 space-y-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                  <p
+                    className={`text-2xl font-bold tracking-tight sm:text-3xl ${
+                      dailySafe.isDeficit
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    <AnimatedRupiah value={Math.max(0, dailySafe.dailySafeAmount)} />
+                    <span className="ml-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+                      / hari
+                    </span>
+                  </p>
+                  {dailySafe.isDeficit && (
+                    <span className="rounded-lg bg-amber-100/90 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                      Selisih {formatRupiah(dailySafe.dailySafeAmount)}/hari
+                    </span>
+                  )}
+                </div>
+
+                {dailySafe.isDeficit ? (
+                  <p className="text-xs leading-relaxed text-amber-800/90 dark:text-amber-200/90">
+                    Batas belanja bulan ini sedang terlewati sementara. Tidak masalah — tahan dulu pengeluaran non-esensial agar ritme kembali nyaman.
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Hemat hari ini → jatah besok ikut naik.
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 gap-2 rounded-2xl bg-white/80 p-3 text-[11px] ring-1 ring-slate-200/70 dark:bg-slate-900/50 dark:ring-slate-800 sm:grid-cols-3">
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">Sisa Cap</span>
+                    <p className="mt-0.5 font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                      {formatRupiah(dailySafe.remainingCap)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Tagihan Berulang ({dailySafe.upcomingRecurringCount})
+                    </span>
+                    <p className="mt-0.5 font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                      -{formatRupiah(dailySafe.upcomingRecurringTotal)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">Terpakai Bulan Ini</span>
+                    <p className="mt-0.5 font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                      {formatRupiah(dailySafe.spentThisMonth)} / {formatRupiah(dailySafe.spendingCapAmount)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Survival Runway Card */}
+          <div className="bento-card flex flex-col justify-between p-5 lg:col-span-5">
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                    <ShieldCheck className="h-4.5 w-4.5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Survival Runway
+                    </h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Daya tahan dana likuid pribadi
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('dompet')}
+                  className="text-[11px] font-semibold text-teal-700 hover:underline dark:text-teal-400"
+                >
+                  Dompet →
+                </button>
+              </div>
+
+              {survivalRunway.hasHistory && survivalRunway.runwayDays !== null ? (
+                <div className="mt-4">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                      <AnimatedCounter value={survivalRunway.runwayDays} />
+                    </span>
+                    <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">
+                      hari
+                    </span>
+                    <span className="ml-auto rounded-lg bg-teal-50 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                      ≈ {String(survivalRunway.runwayMonths ?? 0).replace('.', ',')} bulan
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                    Estimasi tanpa pemasukan baru berdasarkan rata-rata {survivalRunway.monthsSampled} bulan pengeluaran pribadi terakhir.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-3 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
+                  Belum ada riwayat pengeluaran pribadi untuk menghitung runway. Catat pengeluaran pertamamu agar estimasi daya tahan muncul.
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-[11px] dark:border-slate-800/80">
+              <div>
+                <span className="text-slate-500 dark:text-slate-400">Saldo Likuid Pribadi</span>
+                <p className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatRupiah(survivalRunway.liquidPersonalBalance)}
+                </p>
+              </div>
+              <div className="text-right">
+                <span className="text-slate-500 dark:text-slate-400">Rata-rata / Bulan</span>
+                <p className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {survivalRunway.hasHistory
+                    ? formatRupiah(survivalRunway.avgMonthlyPersonalExpense)
+                    : '-'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Talangan / Tarik Gaji Strip */}
       {(summary.outstandingTalangan > 0 || summary.totalGajiDrawnThisMonth > 0) && (

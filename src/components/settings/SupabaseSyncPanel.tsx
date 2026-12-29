@@ -6,6 +6,7 @@ import {
   LogOut,
   RefreshCw,
   ShieldCheck,
+  WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthGate.tsx';
 import { useFinance } from '../../context/FinanceContext.tsx';
@@ -27,7 +28,14 @@ function formatTimeID(iso: string | null): string {
 
 export function SupabaseSyncPanel() {
   const { user, config, signOut } = useAuth();
-  const { state, dbSyncStatus, dbSyncError, dbLastSavedAt, flushDbSync } = useFinance();
+  const {
+    state,
+    dbSyncStatus,
+    dbSyncError,
+    dbLastSavedAt,
+    pendingQueueCount,
+    flushDbSync,
+  } = useFinance();
 
   const host = (() => {
     try {
@@ -40,21 +48,27 @@ export function SupabaseSyncPanel() {
   const statusBadge =
     dbSyncStatus === 'saving'
       ? {
-          label: 'Menyimpan ke Supabase...',
+          label: 'Menyimpan...',
           cls: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300',
           Icon: Loader2,
         }
-      : dbSyncStatus === 'error'
+      : dbSyncStatus === 'offline'
         ? {
-            label: 'Gagal Simpan',
-            cls: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
-            Icon: AlertTriangle,
+            label: `Offline (Antrean Lokal${pendingQueueCount > 0 ? ` · ${pendingQueueCount}` : ''})`,
+            cls: 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+            Icon: WifiOff,
           }
-        : {
-            label: 'Terhubung · Full Supabase',
-            cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
-            Icon: CheckCircle2,
-          };
+        : dbSyncStatus === 'error'
+          ? {
+              label: 'Gagal Sinkron (Coba Lagi)',
+              cls: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+              Icon: AlertTriangle,
+            }
+          : {
+              label: 'Tersimpan · Full Supabase',
+              cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+              Icon: CheckCircle2,
+            };
 
   const StatusIcon = statusBadge.Icon;
 
@@ -81,7 +95,7 @@ export function SupabaseSyncPanel() {
               Database Supabase (Full Cloud)
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Seluruh perubahan langsung disimpan ke tabel relasional Supabase tanpa menyimpan data keuangan di <code className="font-mono">localStorage</code>.
+              Seluruh perubahan disimpan ke 9 tabel relasional Supabase dengan antrean lokal ringan di <code className="font-mono">localStorage</code> hanya saat offline.
             </p>
           </div>
         </div>

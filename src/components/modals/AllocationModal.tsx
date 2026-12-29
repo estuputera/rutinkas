@@ -64,7 +64,7 @@ export function AllocationModal() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 18, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 400, damping: 32 }}
-            className="relative w-full max-w-md rounded-3xl border border-indigo-200/80 bg-white p-6 shadow-2xl dark:border-indigo-900/60 dark:bg-[#0b1120]"
+            className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-3xl border border-indigo-200/80 bg-white p-6 pb-safe-lg shadow-2xl dark:border-indigo-900/60 dark:bg-[#0b1120] sm:rounded-3xl sm:pb-6"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">

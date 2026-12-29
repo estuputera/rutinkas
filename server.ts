@@ -12,6 +12,7 @@ import {
   MAX_BASE64_LENGTH,
   getTodayISO,
   isValidFinanceStateObject,
+  isValidSupabaseUrl,
   sanitizeScanPayload,
 } from './server/validation.ts';
 
@@ -154,11 +155,23 @@ async function startServer() {
   // Status konfigurasi Supabase di sisi server (tanpa membocorkan anon key)
   app.get('/api/supabase/status', (_req: Request, res: Response) => {
     const sb = getServerSupabaseEnv();
+    let urlHost: string | null = null;
+    let urlValid = false;
+    if (sb.url && isValidSupabaseUrl(sb.url)) {
+      try {
+        urlHost = new URL(sb.url).host;
+        urlValid = true;
+      } catch {
+        urlHost = null;
+        urlValid = false;
+      }
+    }
     res.json({
       configured: sb.configured,
       hasUrl: Boolean(sb.url),
       hasAnonKey: Boolean(sb.anonKey),
-      urlHost: sb.url ? new URL(sb.url).host : null,
+      urlValid,
+      urlHost,
     });
   });
 
@@ -229,6 +242,7 @@ async function startServer() {
 
     const cleanedBase64 = body.imageBase64
       .replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '')
+      .replace(/\s+/g, '')
       .trim();
     if (!cleanedBase64 || cleanedBase64.length > MAX_BASE64_LENGTH) {
       res.status(400).json({ error: 'Ukuran gambar terlalu besar atau kosong (maksimal ~7 MB).' });

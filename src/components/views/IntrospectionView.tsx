@@ -31,6 +31,7 @@ import {
   parseRupiahInput,
 } from '../../lib/format.ts';
 import type { AgeHorizonProfile, AuditChecklistState } from '../../types/finance.ts';
+import { MoneyWrappedModal } from '../introspection/MoneyWrappedModal.tsx';
 import { AnimatedRupiah } from '../ui/AnimatedRupiah.tsx';
 
 function getDaysUntilCutOff(cutOffDay: number): number {
@@ -108,11 +109,13 @@ export function IntrospectionView() {
     toggleAuditChecklist,
     saveBalanceSheetSnapshot,
     deleteBalanceSheetSnapshot,
+    currentStreak,
     notify,
   } = useFinance();
 
   const intro = state.introspection;
   const currentMonth = getCurrentMonthKey();
+  const [wrappedOpen, setWrappedOpen] = useState(false);
 
   const walletBalances = useMemo(
     () => computeWalletBalances(state.wallets, state.transactions),
@@ -300,16 +303,26 @@ export function IntrospectionView() {
                 className="w-12 rounded-lg border border-white/25 bg-white/10 px-2 py-1 text-center font-mono text-xs font-bold tabular-nums text-white outline-none"
               />
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setKasInput(formatNumberInput(totalWalletCash));
-                setShowSnapshotForm((v) => !v);
-              }}
-              className="mt-1 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-400"
-            >
-              {showSnapshotForm ? 'Tutup Form Snapshot' : 'Catat Snapshot Bulanan'}
-            </button>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setWrappedOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-white/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-white/20"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Money Wrapped
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setKasInput(formatNumberInput(totalWalletCash));
+                  setShowSnapshotForm((v) => !v);
+                }}
+                className="rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-400"
+              >
+                {showSnapshotForm ? 'Tutup Form Snapshot' : 'Catat Snapshot Bulanan'}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -997,6 +1010,18 @@ export function IntrospectionView() {
           </div>
         </div>
       </section>
+
+      {wrappedOpen && (
+        <MoneyWrappedModal
+          transactions={state.transactions}
+          wallets={state.wallets}
+          categories={state.categories}
+          snapshots={intro.snapshots}
+          currentStreak={currentStreak}
+          onClose={() => setWrappedOpen(false)}
+          onNotify={notify}
+        />
+      )}
     </div>
   );
 }

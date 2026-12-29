@@ -5,15 +5,18 @@ import {
   Coins,
   Flame,
   Gift,
+  Link2,
   Lock,
   Plus,
   Shield,
   Sparkles,
   Trash2,
   Trophy,
+  Wallet as WalletIcon,
   X,
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext.tsx';
+import { computeWalletBalances } from '../../lib/calculations.ts';
 import {
   formatNumberInput,
   formatRupiah,
@@ -24,7 +27,7 @@ import {
   computeUserLevel,
   getWeeklyCalendar,
 } from '../../lib/gamification.ts';
-import type { ChallengeKind, RewardUnlockType } from '../../types/finance.ts';
+import type { ChallengeKind, RewardUnlockType, SelfReward } from '../../types/finance.ts';
 import { AnimatedCounter } from '../ui/AnimatedCounter.tsx';
 import { AnimatedRupiah } from '../ui/AnimatedRupiah.tsx';
 import { ProgressBar } from '../ui/ProgressBar.tsx';
@@ -59,20 +62,59 @@ export function MissionsRewardsView() {
     claimChallenge,
     addReward,
     deleteReward,
+    linkRewardPocket,
     depositRewardPocket,
     depositToReward,
     claimReward,
+    openTransactionModal,
   } = useFinance();
 
   const gam = state.gamification;
   const levelInfo = useMemo(() => computeUserLevel(gam.points), [gam.points]);
   const weeklyDays = useMemo(() => getWeeklyCalendar(gam.loggedDates), [gam.loggedDates]);
+  const walletBalances = useMemo(
+    () => computeWalletBalances(state.wallets, state.transactions),
+    [state.wallets, state.transactions],
+  );
+  const personalWallets = useMemo(
+    () => state.wallets.filter((w) => w.workspace === 'pribadi'),
+    [state.wallets],
+  );
+  const personalFunds = useMemo(
+    () => state.sinkingFunds.filter((f) => f.workspace === 'pribadi'),
+    [state.sinkingFunds],
+  );
+
+  const linkedWallet =
+    gam.linkedRewardType === 'wallet' && gam.linkedRewardWalletId
+      ? state.wallets.find((w) => w.id === gam.linkedRewardWalletId)
+      : undefined;
+  const linkedFund =
+    gam.linkedRewardType === 'fund' && gam.linkedRewardFundId
+      ? state.sinkingFunds.find((f) => f.id === gam.linkedRewardFundId)
+      : undefined;
+  const targetTransferWalletId =
+    linkedWallet?.id ?? linkedFund?.walletId ?? undefined;
+  const isPocketLinked = Boolean(linkedWallet || linkedFund);
+  const displayedPocketBalance = linkedWallet
+    ? walletBalances.get(linkedWallet.id) ?? 0
+    : linkedFund
+      ? linkedFund.currentAmount
+      : gam.rewardPocketBalance;
+  const availableSourceWallets = useMemo(
+    () =>
+      personalWallets.filter((w) => w.id !== targetTransferWalletId),
+    [personalWallets, targetTransferWalletId],
+  );
 
   const [poppedCardId, setPoppedCardId] = useState<string | null>(null);
   const [challengeModalOpen, setChallengeModalOpen] = useState(false);
   const [rewardModalOpen, setRewardModalOpen] = useState(false);
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [claimChoiceReward, setClaimChoiceReward] = useState<SelfReward | null>(null);
   const [depositRewardId, setDepositRewardId] = useState<string | null>(null);
   const [depositAmountInput, setDepositAmountInput] = useState('25.000');
+  const [depositSourceWalletId, setDepositSourceWalletId] = useState<string>('');
 
   // Form Challenge
   const [chTitle, setChTitle] = useState('');
@@ -96,10 +138,39 @@ export function MissionsRewardsView() {
     window.setTimeout(() => setPoppedCardId(null), 650);
   };
 
-  const handleClaimReward = (id: string) => {
-    setPoppedCardId(id);
-    claimReward(id);
+  const handleClaimReward = (rw: SelfReward) => {
+    if (rw.unlockType === 'savings') {
+      setClaimChoiceReward(rw);
+      return;
+    }
+    setPoppedCardId(rw.id);
+    claimReward(rw.id);
     window.setTimeout(() => setPoppedCardId(null), 650);
+  };
+
+  const handleConfirmClaimChoice = (recordExpense: boolean) => {
+    if (!claimChoiceReward) return;
+    const rw = claimChoiceReward;
+    setClaimChoiceReward(null);
+    setPoppedCardId(rw.id);
+    const ok = claimReward(rw.id);
+    window.setTimeout(() => setPoppedCardId(null), 650);
+    if (ok && recordExpense) {
+      openTransactionModal({
+        defaultTab: 'manual',
+        defaultType: 'pengeluaran',
+        defaultWorkspace: 'pribadi',
+        defaultAmount: rw.costAmount,
+        defaultWalletId: targetTransferWalletId ?? personalWallets[0]?.id,
+        defaultNote: `Self-Reward: ${rw.title}`,
+      });
+    }
+  };
+
+  const openDepositModal = (targetId: string, defaultAmount: string) => {
+    setDepositAmountInput(defaultAmount);
+    setDepositSourceWalletId(availableSourceWallets[0]?.id ?? '');
+    setDepositRewardId(targetId);
   };
 
   const handleCreateChallenge = (e: React.FormEvent) => {
@@ -144,10 +215,11 @@ export function MissionsRewardsView() {
     e.preventDefault();
     const amt = parseRupiahInput(depositAmountInput);
     if (amt <= 0) return;
+    const srcId = targetTransferWalletId && depositSourceWalletId ? depositSourceWalletId : undefined;
     if (depositRewardId === '__pocket__') {
-      depositRewardPocket(amt);
+      depositRewardPocket(amt, srcId);
     } else if (depositRewardId) {
-      depositToReward(depositRewardId, amt);
+      depositToReward(depositRewardId, amt, srcId);
     }
     setDepositRewardId(null);
   };
@@ -287,20 +359,36 @@ export function MissionsRewardsView() {
                 Kantong Self-Reward
               </p>
               <p className="mt-0.5 text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                <AnimatedRupiah value={gam.rewardPocketBalance} />
+                <AnimatedRupiah value={displayedPocketBalance} />
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setDepositAmountInput('50.000');
-                  setDepositRewardId('__pocket__');
-                }}
-                className="mt-1 text-[11px] font-semibold text-amber-600 hover:underline dark:text-amber-400"
-              >
-                + Sisihkan Saldo
-              </button>
+              <div className="mt-1 flex flex-col items-end gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => openDepositModal('__pocket__', '50.000')}
+                  className="text-[11px] font-semibold text-amber-600 hover:underline dark:text-amber-400"
+                >
+                  + Sisihkan Saldo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLinkModalOpen(true)}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400"
+                >
+                  <Link2 className="h-3 w-3" />
+                  {linkedWallet
+                    ? `Dompet: ${linkedWallet.name}`
+                    : linkedFund
+                      ? `Target: ${linkedFund.name}`
+                      : 'Tautkan dompet'}
+                </button>
+              </div>
             </div>
           </div>
+          {!isPocketLinked && (
+            <p className="mt-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/80 px-3 py-1.5 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400">
+              Mode lokal — tautkan dompet agar sinkron ke saldo asli
+            </p>
+          )}
 
           <div className="mt-6">
             <div className="mb-1.5 flex items-center justify-between text-xs">
@@ -575,7 +663,7 @@ export function MissionsRewardsView() {
                     <motion.button
                       type="button"
                       whileTap={{ scale: 0.95 }}
-                      onClick={() => handleClaimReward(rw.id)}
+                      onClick={() => handleClaimReward(rw)}
                       className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 py-2.5 text-xs font-bold text-white shadow-md shadow-amber-500/25 transition-all hover:brightness-105"
                     >
                       <Gift className="h-4 w-4" />
@@ -584,10 +672,7 @@ export function MissionsRewardsView() {
                   ) : rw.unlockType === 'savings' ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setDepositAmountInput('15.000');
-                        setDepositRewardId(rw.id);
-                      }}
+                      onClick={() => openDepositModal(rw.id, '15.000')}
                       className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -821,11 +906,20 @@ export function MissionsRewardsView() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, y: 16 }}
               onSubmit={handleConfirmDeposit}
-              className="relative w-full max-w-sm space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]"
+              className="relative max-h-[90dvh] w-full max-w-sm space-y-4 overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white p-6 pb-safe-lg shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]"
             >
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {depositRewardId === '__pocket__' ? 'Sisihkan ke Kantong Reward' : 'Tambah Tabungan Reward'}
-              </h3>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {depositRewardId === '__pocket__' ? 'Sisihkan ke Kantong Reward' : 'Tambah Tabungan Reward'}
+                </h3>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {linkedWallet
+                    ? `Tersambung ke ${linkedWallet.name} (dicatat sebagai Transfer Biasa)`
+                    : linkedFund
+                      ? `Tersambung ke target ${linkedFund.name}`
+                      : 'Mode lokal — tautkan dompet agar sinkron ke saldo asli'}
+                </p>
+              </div>
               <input
                 type="text"
                 inputMode="numeric"
@@ -834,6 +928,28 @@ export function MissionsRewardsView() {
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 font-mono text-xl font-bold tabular-nums dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 autoFocus
               />
+              {targetTransferWalletId && availableSourceWallets.length > 0 && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Ambil dari Dompet Asal (Transfer Biasa)
+                  </label>
+                  <select
+                    value={depositSourceWalletId}
+                    onChange={(e) => setDepositSourceWalletId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="">Hanya perbarui catatan tanpa transfer</option>
+                    {availableSourceWallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({formatRupiah(walletBalances.get(w.id) ?? 0)})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-[10px] text-slate-400">
+                    Transfer antar dompet tidak dihitung sebagai pengeluaran sehingga bebas hitung ganda.
+                  </p>
+                </div>
+              )}
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -850,6 +966,196 @@ export function MissionsRewardsView() {
                 </button>
               </div>
             </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Tautkan Kantong Self-Reward */}
+      <AnimatePresence>
+        {linkModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setLinkModalOpen(false)}
+              className="absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 16 }}
+              className="relative max-h-[88dvh] w-full max-w-md space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl border border-slate-200 bg-white p-5 pb-safe-lg shadow-2xl dark:border-slate-800 dark:bg-[#0b1120] sm:rounded-3xl sm:p-6"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <WalletIcon className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    Tautkan Kantong Self-Reward
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLinkModalOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                Hubungkan ke dompet pribadi atau sinking fund agar saldo sinkron asli dan setiap setoran tercatat sebagai transfer biasa.
+              </p>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    linkRewardPocket({});
+                    setLinkModalOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left text-xs transition-colors ${
+                    !isPocketLinked
+                      ? 'border-emerald-400 bg-emerald-50/70 dark:border-emerald-700 dark:bg-emerald-950/30'
+                      : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900'
+                  }`}
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900 dark:text-white">Mode Lokal (Simulasi)</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Saldo tercatat internal tanpa mengubah saldo dompet
+                    </p>
+                  </div>
+                  <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                    {formatRupiah(gam.rewardPocketBalance)}
+                  </span>
+                </button>
+
+                {personalWallets.length > 0 && (
+                  <p className="pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Dompet Pribadi
+                  </p>
+                )}
+                {personalWallets.map((w) => {
+                  const selected = linkedWallet?.id === w.id;
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => {
+                        linkRewardPocket({ type: 'wallet', walletId: w.id });
+                        setLinkModalOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left text-xs transition-colors ${
+                        selected
+                          ? 'border-emerald-400 bg-emerald-50/70 dark:border-emerald-700 dark:bg-emerald-950/30'
+                          : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900'
+                      }`}
+                    >
+                      <div>
+                        <p className="font-semibold text-slate-900 dark:text-white">{w.name}</p>
+                        <p className="text-[11px] capitalize text-slate-500 dark:text-slate-400">
+                          {w.kind}
+                        </p>
+                      </div>
+                      <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                        {formatRupiah(walletBalances.get(w.id) ?? 0)}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {personalFunds.length > 0 && (
+                  <p className="pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Sinking Fund Pribadi
+                  </p>
+                )}
+                {personalFunds.map((f) => {
+                  const selected = linkedFund?.id === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        linkRewardPocket({ type: 'fund', fundId: f.id });
+                        setLinkModalOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left text-xs transition-colors ${
+                        selected
+                          ? 'border-emerald-400 bg-emerald-50/70 dark:border-emerald-700 dark:bg-emerald-950/30'
+                          : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900'
+                      }`}
+                    >
+                      <div>
+                        <p className="font-semibold text-slate-900 dark:text-white">{f.name}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Target {formatRupiah(f.targetAmount)}
+                        </p>
+                      </div>
+                      <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                        {formatRupiah(f.currentAmount)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Pilihan Klaim Reward Tabungan */}
+      <AnimatePresence>
+        {claimChoiceReward && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setClaimChoiceReward(null)}
+              className="absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 12 }}
+              className="relative w-full max-w-sm space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]"
+            >
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Klaim &ldquo;{claimChoiceReward.title}&rdquo;
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  Target tabungan sebesar{' '}
+                  <strong className="font-mono text-slate-800 dark:text-slate-200">
+                    {formatRupiah(claimChoiceReward.costAmount)}
+                  </strong>{' '}
+                  sudah tercapai. Bagaimana kamu ingin mencatatnya?
+                </p>
+              </div>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => handleConfirmClaimChoice(true)}
+                  className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
+                >
+                  Catat sebagai pengeluaran nyata
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirmClaimChoice(false)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  Tandai klaim saja (saldo sudah terpisah)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClaimChoiceReward(null)}
+                  className="w-full py-1.5 text-xs font-medium text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  Batal
+                </button>
+              </div>
+            </motion.div>
           </div>
         )}
       </AnimatePresence>

@@ -56,8 +56,26 @@
   background: #475569;
 }
 
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pb-safe-lg {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
+.fab-safe-bottom {
+  bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 1024px) {
+  .fab-safe-bottom {
+    bottom: 1.75rem;
+  }
 }
 
 /* Subtle glass surface helpers */
@@ -111,5 +129,50 @@
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body,
+  html.dark,
+  html.dark body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  body.invoice-print-active * {
+    visibility: hidden !important;
+  }
+
+  body.invoice-print-active #invoice-print-area,
+  body.invoice-print-active #invoice-print-area * {
+    visibility: visible !important;
+  }
+
+  body.invoice-print-active #invoice-print-area {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    overflow: visible !important;
   }
 }

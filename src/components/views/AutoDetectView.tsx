@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  BatteryCharging,
   BellRing,
   Check,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   Pencil,
   Radar,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   X,
@@ -15,6 +17,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext.tsx';
+import {
+  getNativeNotifBridge,
+  isNativePlatform,
+  type NotifPermissionStatus,
+} from '../../lib/nativeNotifBridge.ts';
 import {
   formatNumberInput,
   formatRupiah,
@@ -52,6 +59,47 @@ export function AutoDetectView() {
   const [editWalletId, setEditWalletId] = useState('');
   const [editCategoryId, setEditCategoryId] = useState('');
   const [editProjectId, setEditProjectId] = useState('');
+
+  // Status bridge native (hanya aktif saat dibungkus APK/Capacitor)
+  const nativeMode = useMemo(() => isNativePlatform(), []);
+  const [nativePerm, setNativePerm] = useState<NotifPermissionStatus | null>(null);
+
+  useEffect(() => {
+    if (!nativeMode) return;
+    const bridge = getNativeNotifBridge();
+    if (!bridge) {
+      setNativePerm({ granted: false, restrictedSettingsLikely: true, batteryUnrestricted: false });
+      return;
+    }
+    let active = true;
+    bridge
+      .checkPermission()
+      .then((status) => {
+        if (active) setNativePerm(status);
+      })
+      .catch(() => {
+        if (active) setNativePerm({ granted: false, restrictedSettingsLikely: true });
+      });
+    return () => {
+      active = false;
+    };
+  }, [nativeMode]);
+
+  const handleNativeAction = async (
+    action: 'permission' | 'app_details' | 'battery',
+  ) => {
+    const bridge = getNativeNotifBridge();
+    if (!bridge) return;
+    if (action === 'app_details') {
+      await (bridge.openAppDetailsSettings?.() ?? bridge.openPermissionSettings());
+    } else if (action === 'battery') {
+      await (bridge.openBatteryOptimizationSettings?.() ?? bridge.openPermissionSettings());
+    } else {
+      await bridge.openPermissionSettings();
+    }
+    const updated = await bridge.checkPermission().catch(() => null);
+    if (updated) setNativePerm(updated);
+  };
 
   const pendingLogs = useMemo(
     () => autoDetect.logs.filter((l) => l.status === 'menunggu'),
@@ -190,6 +238,75 @@ export function AutoDetectView() {
           })}
         </div>
       </section>
+
+      {/* Panduan 2 Langkah Android 13+ (Hanya tampil di mode native saat izin belum aktif) */}
+      {nativeMode && nativePerm && !nativePerm.granted && (
+        <section className="rounded-3xl border border-amber-300/80 bg-amber-50/85 p-5 dark:border-amber-800/70 dark:bg-amber-950/30 sm:p-6">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300">
+              <ShieldAlert className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-amber-950 dark:text-amber-100">
+                Panduan Izin Android 13+ (Mode Native)
+              </h3>
+              <p className="mt-0.5 text-xs text-amber-800/90 dark:text-amber-200/90">
+                Agar SakuHarian dapat membaca notifikasi transaksi secara otomatis tanpa terhenti oleh sistem Android:
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-amber-200 bg-white p-4 dark:border-amber-900/60 dark:bg-slate-900/80">
+              <div>
+                <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  1. Izinkan Pengaturan Terbatas (Allow Restricted Settings)
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                  Buka Info Aplikasi → ketuk ikon titik tiga (⋮) di kanan atas → pilih <strong>Allow restricted settings</strong>, lalu aktifkan Akses Notifikasi.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleNativeAction('app_details')}
+                  className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
+                >
+                  Buka Info Aplikasi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleNativeAction('permission')}
+                  className="rounded-xl bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-700"
+                >
+                  Buka Akses Notifikasi
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-amber-200 bg-white p-4 dark:border-amber-900/60 dark:bg-slate-900/80">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <BatteryCharging className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    2. Setel Baterai ke Tanpa Batas (Unrestricted)
+                  </p>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                  Matikan optimasi baterai agar layanan pendengar notifikasi tidak dimatikan di latar belakang oleh Android.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleNativeAction('battery')}
+                className="self-start rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+              >
+                Atur Baterai Unrestricted
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* 4-Step Animated Interactive Demo (FITUR 2) */}
       <AutoDetectFlowDemo />
@@ -537,12 +654,12 @@ export function AutoDetectView() {
       {/* Modal Edit Cepat sebelum Setujui */}
       <AnimatePresence>
         {editingLog && (
-          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs">
+          <div className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/55 backdrop-blur-xs sm:items-center sm:p-4">
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]"
+              className="max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-3xl border border-slate-200 bg-white p-6 pb-safe-lg shadow-2xl dark:border-slate-800 dark:bg-[#0b1120] sm:rounded-3xl sm:pb-6"
             >
               <div className="mb-4 flex items-center justify-between">
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -585,7 +702,16 @@ export function AutoDetectView() {
                     </label>
                     <select
                       value={editWorkspace}
-                      onChange={(e) => setEditWorkspace(e.target.value as Workspace)}
+                      onChange={(e) => {
+                        const nextWs = e.target.value as Workspace;
+                        setEditWorkspace(nextWs);
+                        if (editingLog) {
+                          const firstCat = state.categories.find(
+                            (c) => c.workspace === nextWs && c.type === editingLog.parsed.type,
+                          );
+                          setEditCategoryId(firstCat?.id ?? '');
+                        }
+                      }}
                       className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     >
                       <option value="pribadi">Pribadi</option>

@@ -48,7 +48,7 @@ export function parseSmartInput(
   let matchedAmountToken = '';
 
   const amountRegex =
-    /(?:rp\.?\s*)?(\d+(?:[.,]\d+)?)\s*(juta|jt|ribu|rb|k|m)\b|(?:rp\.?\s*)(\d{1,3}(?:\.\d{3})+|\d{4,})/i;
+    /(?:rp\.?\s*)?(\d+(?:[.,]\d+)?)\s*(juta|jt|ribu|rb|k)\b|(?:rp\.?\s*)?\b(\d{1,3}(?:\.\d{3})+|\d{4,})\b/i;
   const match = text.match(amountRegex);
   if (match) {
     matchedAmountToken = match[0];

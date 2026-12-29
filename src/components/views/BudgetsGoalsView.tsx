@@ -24,6 +24,7 @@ import {
   shiftMonthKey,
 } from '../../lib/format.ts';
 import type { Category, Project, SinkingFund, Workspace } from '../../types/finance.ts';
+import { WishlistCoolingSection } from '../budgets/WishlistCoolingSection.tsx';
 import { CategoryBadgeIcon } from '../ui/CategoryIcon.tsx';
 import { CircularProgress } from '../ui/CircularProgress.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
@@ -480,6 +481,9 @@ export function BudgetsGoalsView() {
           </div>
         )}
       </section>
+
+      {/* Wishlist Cooling-Off (7/14/30 hari) */}
+      {workspaceMode !== 'pekerjaan' && <WishlistCoolingSection />}
 
       {/* Modals */}
       {editingBudgetCat && (

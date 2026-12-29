@@ -22,8 +22,8 @@ import {
 } from '../../lib/format.ts';
 import type { Wallet, WalletKind, Workspace } from '../../types/finance.ts';
 import { CardSkinPickerModal } from '../modals/CardSkinPickerModal.tsx';
+import { ReassignDeleteModal } from '../modals/ReassignDeleteModal.tsx';
 import { BankCardVisual } from '../ui/BankCardVisual.tsx';
-import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 
 const WALLET_KIND_LABELS: Record<WalletKind, string> = {
   bank: 'Rekening Bank',
@@ -39,6 +39,7 @@ export function WalletsView() {
     openTransactionModal,
     addWallet,
     updateWallet,
+    getWalletUsage,
     deleteWallet,
     notify,
   } = useFinance();
@@ -68,6 +69,28 @@ export function WalletsView() {
     () => computeWalletBalances(state.wallets, state.transactions),
     [state.wallets, state.transactions],
   );
+
+  const walletDeleteUsage = useMemo(
+    () =>
+      walletToDelete
+        ? getWalletUsage(walletToDelete.id)
+        : { transactions: 0, recurringRules: 0, templates: 0, sinkingFunds: 0, total: 0 },
+    [walletToDelete, getWalletUsage],
+  );
+
+  const walletReplacementOptions = useMemo(() => {
+    if (!walletToDelete) return [];
+    const sameWs = state.wallets.filter(
+      (w) => w.id !== walletToDelete.id && w.workspace === walletToDelete.workspace,
+    );
+    const otherWs = state.wallets.filter(
+      (w) => w.id !== walletToDelete.id && w.workspace !== walletToDelete.workspace,
+    );
+    return [...sameWs, ...otherWs].map((w) => ({
+      id: w.id,
+      label: `${w.name} (${w.workspace === 'pribadi' ? 'Pribadi' : 'Kerja'})`,
+    }));
+  }, [walletToDelete, state.wallets]);
 
   const pribadiWallets = state.wallets.filter((w) => w.workspace === 'pribadi');
   const kerjaWallets = state.wallets.filter((w) => w.workspace === 'pekerjaan');
@@ -313,11 +336,11 @@ export function WalletsView() {
       {/* Modal Tambah / Ubah Dompet */}
       {walletModal.open && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-xs sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]">
+          <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-3xl border border-slate-200 bg-white p-6 pb-safe-lg shadow-2xl dark:border-slate-800 dark:bg-[#0b1120] sm:rounded-3xl sm:pb-6">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                 {walletModal.editing ? 'Ubah Dompet' : 'Tambah Dompet / Kantong'}
@@ -455,16 +478,19 @@ export function WalletsView() {
         onConfirm={handleConfirmSkin}
       />
 
-      <ConfirmDialog
+      <ReassignDeleteModal
         open={Boolean(walletToDelete)}
-        title="Hapus dompet?"
-        description={`Dompet "${walletToDelete?.name}" hanya bisa dihapus jika belum memiliki riwayat transaksi terkait.`}
-        confirmLabel="Hapus"
-        destructive
+        entityLabel="dompet"
+        itemName={walletToDelete?.name ?? ''}
+        usage={walletDeleteUsage}
+        options={walletReplacementOptions}
+        note="Seluruh transaksi (termasuk dompet asal/tujuan transfer), jadwal berulang, template, dan target tabungan terkait akan dipindahkan otomatis."
         onCancel={() => setWalletToDelete(null)}
-        onConfirm={() => {
-          if (walletToDelete) deleteWallet(walletToDelete.id);
-          setWalletToDelete(null);
+        onConfirm={(replacementId) => {
+          if (walletToDelete) {
+            const ok = deleteWallet(walletToDelete.id, replacementId);
+            if (ok) setWalletToDelete(null);
+          }
         }}
       />
     </div>

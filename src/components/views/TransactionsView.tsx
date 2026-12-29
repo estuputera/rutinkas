@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Calendar,
   Download,
+  List,
   Mic,
   Pencil,
   Radar,
@@ -12,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext.tsx';
 import { filterTransactionsByWorkspace } from '../../lib/calculations.ts';
+import { MoneyCalendarView } from '../transactions/MoneyCalendarView.tsx';
 import {
   exportTransactionsToCsv,
   formatDateID,
@@ -21,6 +24,8 @@ import {
 import type { Transaction, TransactionType } from '../../types/finance.ts';
 import { CategoryBadgeIcon } from '../ui/CategoryIcon.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+
+const PAGE_SIZE = 50;
 
 export function TransactionsView() {
   const {
@@ -36,13 +41,24 @@ export function TransactionsView() {
   } = useFinance();
 
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'semua' | TransactionType>('semua');
   const [walletFilter, setWalletFilter] = useState('semua');
   const [categoryFilter, setCategoryFilter] = useState('semua');
   const [projectFilter, setProjectFilter] = useState('semua');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [txToDelete, setTxToDelete] = useState<Transaction | null>(null);
+
+  // Debounce 200ms agar pencarian tetap ringan pada ribuan transaksi
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   // Terapkan preset filter saat pengguna klik irisan Donut Chart di Dasbor
   useEffect(() => {
@@ -78,7 +94,7 @@ export function TransactionsView() {
       workspaceMode,
       state.wallets,
     );
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
 
     return base
       .filter((tx) => {
@@ -109,7 +125,7 @@ export function TransactionsView() {
     state.transactions,
     state.wallets,
     workspaceMode,
-    search,
+    debouncedSearch,
     typeFilter,
     walletFilter,
     categoryFilter,
@@ -120,6 +136,17 @@ export function TransactionsView() {
     walletMap,
     projectMap,
   ]);
+
+  // Reset batch saat filter berubah
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [workspaceMode, debouncedSearch, typeFilter, walletFilter, categoryFilter, projectFilter, dateFrom, dateTo]);
+
+  const paginatedTransactions = useMemo(
+    () => filteredTransactions.slice(0, visibleCount),
+    [filteredTransactions, visibleCount],
+  );
+  const remainingCount = Math.max(0, filteredTransactions.length - paginatedTransactions.length);
 
   const summary = useMemo(() => {
     let income = 0;
@@ -144,12 +171,14 @@ export function TransactionsView() {
 
   const resetFilters = () => {
     setSearch('');
+    setDebouncedSearch('');
     setTypeFilter('semua');
     setWalletFilter('semua');
     setCategoryFilter('semua');
     setProjectFilter('semua');
     setDateFrom('');
     setDateTo('');
+    setVisibleCount(PAGE_SIZE);
   };
 
   const handleExportCsv = () => {
@@ -328,34 +357,82 @@ export function TransactionsView() {
         </div>
       </div>
 
-      {/* Filtered Summary Strip */}
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-1 text-xs text-slate-600 dark:text-slate-400">
-        <span>
-          Hasil: <strong className="font-mono text-slate-900 dark:text-white">{filteredTransactions.length}</strong> transaksi
-        </span>
-        <span>
-          Pemasukan:{' '}
-          <strong className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-            {formatRupiah(summary.income)}
-          </strong>
-        </span>
-        <span>
-          Pengeluaran:{' '}
-          <strong className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
-            {formatRupiah(summary.expense)}
-          </strong>
-        </span>
-        {summary.transfers > 0 && (
+      {/* Filtered Summary Strip + List/Calendar Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-600 dark:text-slate-400">
           <span>
-            Transfer/Reimbursement:{' '}
-            <strong className="font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
-              {formatRupiah(summary.transfers)}
+            Hasil: <strong className="font-mono text-slate-900 dark:text-white">{filteredTransactions.length}</strong> transaksi
+          </span>
+          <span>
+            Pemasukan:{' '}
+            <strong className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+              {formatRupiah(summary.income)}
             </strong>
           </span>
-        )}
+          <span>
+            Pengeluaran:{' '}
+            <strong className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
+              {formatRupiah(summary.expense)}
+            </strong>
+          </span>
+          {summary.transfers > 0 && (
+            <span>
+              Transfer/Reimbursement:{' '}
+              <strong className="font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                {formatRupiah(summary.transfers)}
+              </strong>
+            </span>
+          )}
+        </div>
+
+        <div className="inline-flex items-center rounded-xl border border-slate-200/80 bg-white p-1 dark:border-slate-800 dark:bg-[#0b1120]">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+              viewMode === 'list'
+                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+            }`}
+          >
+            <List className="h-3.5 w-3.5" />
+            Daftar
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('calendar')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+              viewMode === 'calendar'
+                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+            }`}
+          >
+            <Calendar className="h-3.5 w-3.5" />
+            Kalender
+          </button>
+        </div>
       </div>
 
-      {/* Ledger Table */}
+      {viewMode === 'calendar' ? (
+        <MoneyCalendarView
+          transactions={filteredTransactions}
+          allTransactions={state.transactions}
+          wallets={state.wallets}
+          categories={state.categories}
+          recurringRules={state.recurringRules}
+          workspaceMode={workspaceMode}
+          onAddTransaction={(defaultDate) =>
+            openTransactionModal({
+              defaultTab: 'manual',
+              defaultType: 'pengeluaran',
+              defaultWorkspace: workspaceMode === 'pekerjaan' ? 'pekerjaan' : 'pribadi',
+              defaultDate,
+            })
+          }
+          onEditTransaction={(tx) => openTransactionModal({ mode: 'edit', transaction: tx })}
+        />
+      ) : (
+      /* Ledger Table */
       <div className="bento-card overflow-hidden">
         {filteredTransactions.length === 0 ? (
           <div className="px-6 py-16 text-center">
@@ -388,7 +465,7 @@ export function TransactionsView() {
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                 <AnimatePresence initial={false}>
-                  {filteredTransactions.map((tx) => {
+                  {paginatedTransactions.map((tx) => {
                     const wallet = walletMap.get(tx.walletId);
                     const toWallet = tx.toWalletId ? walletMap.get(tx.toWalletId) : undefined;
                     const category = tx.categoryId ? categoryMap.get(tx.categoryId) : undefined;
@@ -521,9 +598,38 @@ export function TransactionsView() {
                 </AnimatePresence>
               </tbody>
             </table>
+            {filteredTransactions.length > PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3.5 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                <span>
+                  Menampilkan{' '}
+                  <strong className="font-mono text-slate-900 dark:text-white">
+                    {paginatedTransactions.length}
+                  </strong>{' '}
+                  dari{' '}
+                  <strong className="font-mono text-slate-900 dark:text-white">
+                    {filteredTransactions.length}
+                  </strong>{' '}
+                  transaksi
+                </span>
+                {remainingCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  >
+                    Muat Lebih Banyak ({Math.min(PAGE_SIZE, remainingCount)} lagi)
+                  </button>
+                ) : (
+                  <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    Semua transaksi telah ditampilkan
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(txToDelete)}

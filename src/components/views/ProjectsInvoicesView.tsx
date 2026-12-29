@@ -4,8 +4,10 @@ import {
   Clock,
   FileText,
   FolderPlus,
+  MessageCircle,
   Pencil,
   Plus,
+  Printer,
   Trash2,
   X,
 } from 'lucide-react';
@@ -28,6 +30,7 @@ import type {
   Project,
   ProjectStatus,
 } from '../../types/finance.ts';
+import { InvoicePrintModal } from '../modals/InvoicePrintModal.tsx';
 import { AnimatedRupiah } from '../ui/AnimatedRupiah.tsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 import { ProgressBar } from '../ui/ProgressBar.tsx';
@@ -73,6 +76,7 @@ export function ProjectsInvoicesView() {
     updateInvoice,
     deleteInvoice,
     recordInvoicePayment,
+    notify,
   } = useFinance();
 
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'semua' | InvoiceStatus>('semua');
@@ -83,6 +87,10 @@ export function ProjectsInvoicesView() {
     open: false,
   });
   const [paymentModal, setPaymentModal] = useState<Invoice | null>(null);
+  const [shareModal, setShareModal] = useState<{
+    invoice: Invoice;
+    tab: 'print' | 'whatsapp';
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     kind: 'project' | 'invoice';
     id: string;
@@ -206,8 +214,14 @@ export function ProjectsInvoicesView() {
     } else {
       const targetPrj =
         state.projects.find((p) => p.id === defaultProjectId) ?? state.projects[0];
-      const nextNum = state.invoices.length + 1;
-      setInvNumber(`INV-${new Date().getFullYear()}-${String(nextNum).padStart(3, '0')}`);
+      const currentYear = new Date().getFullYear();
+      const yearPrefix = `INV-${currentYear}-`;
+      const maxSeq = state.invoices.reduce((max, inv) => {
+        if (!inv.invoiceNumber.startsWith(yearPrefix)) return max;
+        const seq = parseInt(inv.invoiceNumber.slice(yearPrefix.length), 10);
+        return Number.isFinite(seq) && seq > max ? seq : max;
+      }, 0);
+      setInvNumber(`${yearPrefix}${String(maxSeq + 1).padStart(3, '0')}`);
       setInvProjectId(targetPrj?.id ?? '');
       setInvClient(targetPrj?.clientName ?? '');
       setInvAmount('');
@@ -676,6 +690,24 @@ export function ProjectsInvoicesView() {
                               )}
                               <button
                                 type="button"
+                                onClick={() => setShareModal({ invoice, tab: 'print' })}
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                aria-label={`Pratinjau dan cetak PDF ${invoice.invoiceNumber}`}
+                                title="Pratinjau / Cetak PDF"
+                              >
+                                <Printer className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShareModal({ invoice, tab: 'whatsapp' })}
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-400"
+                                aria-label={`Kirim ${invoice.invoiceNumber} via WhatsApp`}
+                                title="Kirim via WhatsApp"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => openInvoiceForm(invoice)}
                                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                                 aria-label="Ubah invoice"
@@ -716,7 +748,7 @@ export function ProjectsInvoicesView() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white p-6 pb-safe-lg shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                 {projectModal.editing ? 'Ubah Proyek' : 'Tambah Proyek Baru'}
@@ -833,7 +865,7 @@ export function ProjectsInvoicesView() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white p-6 pb-safe-lg shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                 {invoiceModal.editing ? 'Ubah Invoice' : 'Buat Invoice Baru'}
@@ -976,7 +1008,7 @@ export function ProjectsInvoicesView() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white p-6 pb-safe-lg shadow-2xl dark:border-slate-800 dark:bg-[#0b1120]">
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -1059,6 +1091,18 @@ export function ProjectsInvoicesView() {
             </form>
           </div>
         </div>
+      )}
+
+      {shareModal && (
+        <InvoicePrintModal
+          invoice={shareModal.invoice}
+          project={state.projects.find((p) => p.id === shareModal.invoice.projectId)}
+          workWallets={state.wallets.filter((w) => w.workspace === 'pekerjaan')}
+          senderDefaultName={state.settings.displayName}
+          initialTab={shareModal.tab}
+          onClose={() => setShareModal(null)}
+          onNotify={notify}
+        />
       )}
 
       <ConfirmDialog
