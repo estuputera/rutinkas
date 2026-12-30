@@ -69,6 +69,41 @@ function CardPatternOverlay({ pattern, isDarkText }: { pattern: CardSkin['patter
       </>
     );
   }
+  if (pattern === 'banknote') {
+    return (
+      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+        {/* Stylized Indonesian Rp 100.000 banknote guilloche & border motif */}
+        <svg
+          className="absolute inset-0 h-full w-full"
+          viewBox="0 0 320 200"
+          preserveAspectRatio="none"
+        >
+          <rect
+            x="8"
+            y="8"
+            width="304"
+            height="184"
+            rx="12"
+            fill="none"
+            stroke="rgba(255,228,230,0.28)"
+            strokeWidth="1.5"
+            strokeDasharray="6 3"
+          />
+          <circle cx="240" cy="100" r="68" fill="rgba(255,241,242,0.08)" />
+          <circle cx="240" cy="100" r="52" fill="none" stroke="rgba(255,228,230,0.18)" strokeWidth="1.2" />
+          <circle cx="240" cy="100" r="36" fill="none" stroke="rgba(255,228,230,0.16)" strokeWidth="1" />
+          <path d="M-10 150 Q 80 110, 170 155 T 340 130 L 340 210 L -10 210 Z" fill="rgba(136,19,55,0.28)" />
+          <path d="M-10 165 Q 80 128, 170 170 T 340 148" fill="none" stroke="rgba(254,205,211,0.22)" strokeWidth="1.5" />
+        </svg>
+        <div className="absolute right-3 top-1/2 -translate-y-1/2 font-mono text-3xl font-black tracking-tighter text-rose-100/18 sm:text-4xl">
+          100.000
+        </div>
+        <div className="absolute left-3 top-3 h-2 w-2 rounded-full border border-rose-100/40" />
+        <div className="absolute right-3 top-3 h-2 w-2 rounded-full border border-rose-100/40" />
+        <div className="absolute bottom-3 left-3 h-2 w-2 rounded-full border border-rose-100/40" />
+      </div>
+    );
+  }
   if (pattern === 'metallic') {
     return (
       <div
@@ -184,13 +219,21 @@ export const BankCardVisual: React.FC<BankCardVisualProps> = ({
 
         {/* Middle Row: EMV Chip or Balance */}
         <div className="flex items-center justify-between gap-2">
-          {skin.type === 'ewallet' ? (
+          {skin.id === 'cash_100k' ? (
+            <div
+              className={`inline-flex items-center gap-1 rounded-md border border-rose-200/40 bg-rose-950/30 font-mono font-extrabold tracking-tight text-rose-50 backdrop-blur-xs ${
+                compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2 py-0.5 text-[11px]'
+              }`}
+            >
+              <span>Rp 100.000</span>
+            </div>
+          ) : skin.type === 'ewallet' || skin.type === 'tunai' ? (
             <div
               className={`rounded-md font-mono font-bold uppercase tracking-wider opacity-90 ${
                 compact ? 'bg-white/20 px-1.5 py-0.5 text-[8px]' : 'bg-white/20 px-2 py-0.5 text-[10px]'
               }`}
             >
-              {skin.name.split(' ')[0]}
+              {skin.type === 'tunai' ? 'CASH' : skin.name.split(' ')[0]}
             </div>
           ) : (
             <EmvChip tone={skin.chipTone} compact={compact} />
@@ -218,7 +261,11 @@ export const BankCardVisual: React.FC<BankCardVisualProps> = ({
                 compact ? 'text-[10px]' : 'text-xs'
               }`}
             >
-              •••• {digits}
+              {skin.id === 'cash_100k'
+                ? 'SERATUS RIBU RUPIAH'
+                : skin.type === 'tunai'
+                  ? 'UANG TUNAI'
+                  : `•••• ${digits}`}
             </p>
           </div>
           <NetworkBadge network={skin.network} isDarkText={isDarkText} compact={compact} />

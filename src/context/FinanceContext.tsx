@@ -37,6 +37,7 @@ import {
   clonePresetRewards,
   createEmptyState,
   createSeedState,
+  DEFAULT_CASH_WALLET,
   DEFAULT_MONTHLY_TARGETS,
 } from '../data/seedData.ts';
 import {
@@ -46,7 +47,11 @@ import {
   getTodayISO,
   setPrivacyMode,
 } from '../lib/format.ts';
-import { computeCurrentStreak, triggerConfetti } from '../lib/gamification.ts';
+import {
+  computeCurrentStreak,
+  evaluateChallenge,
+  triggerConfetti,
+} from '../lib/gamification.ts';
 import {
   parseBankNotification,
   type IncomingNotificationPayload,
@@ -175,6 +180,7 @@ interface FinanceContextValue {
   useStreakFreeze: () => void;
   addChallenge: (data: Omit<Challenge, 'id' | 'status'>) => Challenge;
   incrementChallenge: (id: string, delta?: number) => void;
+  checkInChallenge: (id: string) => boolean;
   deleteChallenge: (id: string) => void;
   claimChallenge: (id: string) => void;
   addReward: (data: Omit<SelfReward, 'id' | 'claimed'>) => SelfReward;
@@ -1370,14 +1376,30 @@ export const FinanceProvider: React.FC<{
     [notify],
   );
 
-  const incrementChallenge = useCallback(
-    (id: string, delta = 1) => {
+  const checkInChallenge = useCallback(
+    (id: string): boolean => {
       const current = state.gamification.challenges.find((ch) => ch.id === id);
-      if (!current || current.status === 'claimed') return;
+      if (!current || current.status === 'claimed') return false;
 
-      const nextVal = Math.min(current.targetValue, Math.max(0, current.currentValue + delta));
-      const nextStatus = nextVal >= current.targetValue ? 'completed' : 'active';
-      const justCompleted = current.status !== 'completed' && nextStatus === 'completed';
+      const evalResult = evaluateChallenge(current, state);
+      if (evalResult.mode !== 'daily_checkin') {
+        notify('Tantangan ini diverifikasi otomatis dari data transaksi nyata.', 'info');
+        return false;
+      }
+      if (evalResult.blockedReason) {
+        notify(evalResult.blockedReason, 'error');
+        return false;
+      }
+      if (evalResult.alreadyCheckedInToday) {
+        notify('Check-in hari ini sudah tercatat. Kembali lagi besok untuk melanjutkan!', 'info');
+        return false;
+      }
+      if (!evalResult.canCheckInToday) return false;
+
+      const todayISO = getTodayISO();
+      const nextCheckedDates = Array.from(new Set([...(current.checkedDates ?? []), todayISO]));
+      const nextVal = Math.min(current.targetValue, nextCheckedDates.length);
+      const justCompleted = nextVal >= current.targetValue;
 
       setState((prev) => ({
         ...prev,
@@ -1385,19 +1407,38 @@ export const FinanceProvider: React.FC<{
           ...prev.gamification,
           challenges: prev.gamification.challenges.map((ch) => {
             if (ch.id !== id || ch.status === 'claimed') return ch;
-            const updatedVal = Math.min(ch.targetValue, Math.max(0, ch.currentValue + delta));
-            const updatedStatus = updatedVal >= ch.targetValue ? 'completed' : 'active';
-            return { ...ch, currentValue: updatedVal, status: updatedStatus };
+            const mergedDates = Array.from(new Set([...(ch.checkedDates ?? []), todayISO]));
+            const updatedVal = Math.min(ch.targetValue, mergedDates.length);
+            return {
+              ...ch,
+              checkedDates: mergedDates,
+              currentValue: updatedVal,
+              status: updatedVal >= ch.targetValue ? 'completed' : 'active',
+            };
           }),
         },
       }));
 
       if (justCompleted) {
         triggerConfetti('celebration');
-        notify(`Tantangan "${current.title}" selesai! Klaim poin hadiahmu.`, 'reward');
+        notify(`Tantangan "${current.title}" selesai & terverifikasi! Klaim poin hadiahmu.`, 'reward');
+      } else {
+        notify(
+          `Check-in harian "${current.title}" tercatat (${nextVal}/${current.targetValue} ${current.unitLabel}).`,
+          'success',
+        );
       }
+      return true;
     },
-    [state.gamification.challenges, notify],
+    [state, notify],
+  );
+
+  // Alias kompatibilitas: arahkan ke checkInChallenge anti-curang (maks 1x/hari)
+  const incrementChallenge = useCallback(
+    (id: string) => {
+      checkInChallenge(id);
+    },
+    [checkInChallenge],
   );
 
   const deleteChallenge = useCallback(
@@ -1419,6 +1460,16 @@ export const FinanceProvider: React.FC<{
       const target = state.gamification.challenges.find((ch) => ch.id === id);
       if (!target || target.status === 'claimed') return;
 
+      const evalResult = evaluateChallenge(target, state);
+      if (!evalResult.isComplete) {
+        notify(
+          evalResult.blockedReason ||
+            'Syarat tantangan belum terpenuhi secara terverifikasi.',
+          'error',
+        );
+        return;
+      }
+
       setState((prev) => ({
         ...prev,
         gamification: {
@@ -1432,7 +1483,7 @@ export const FinanceProvider: React.FC<{
       triggerConfetti('gold');
       notify(`Selamat! +${target.rewardPoints} Poin dari "${target.title}" berhasil diklaim!`, 'reward');
     },
-    [state.gamification.challenges, notify],
+    [state, notify],
   );
 
   const addReward = useCallback(
@@ -1759,6 +1810,27 @@ export const FinanceProvider: React.FC<{
     if (state.gamification.starterPackV2Applied) return;
     applyStarterMissionsPack({ includeMonthlyTargets: false, silent: true });
   }, [state.gamification.starterPackV2Applied, applyStarterMissionsPack]);
+
+  // Otomatis pastikan dompet "Cash" (tunai) tersedia sekali untuk akun yang belum memilikinya
+  useEffect(() => {
+    if (state.gamification.cashWalletSeeded) return;
+    setState((prev) => {
+      const hasCashWallet = prev.wallets.some(
+        (w) =>
+          w.kind === 'tunai' ||
+          w.name.trim().toLowerCase() === 'cash' ||
+          w.name.trim().toLowerCase().includes('cash'),
+      );
+      return {
+        ...prev,
+        wallets: hasCashWallet ? prev.wallets : [...prev.wallets, { ...DEFAULT_CASH_WALLET }],
+        gamification: {
+          ...prev.gamification,
+          cashWalletSeeded: true,
+        },
+      };
+    });
+  }, [state.gamification.cashWalletSeeded]);
 
   // Deteksi Otomatis Notifikasi Bank & E-Wallet
   const pendingAutoDetectCount = useMemo(
@@ -2477,6 +2549,7 @@ export const FinanceProvider: React.FC<{
     useStreakFreeze,
     addChallenge,
     incrementChallenge,
+    checkInChallenge,
     deleteChallenge,
     claimChallenge,
     addReward,

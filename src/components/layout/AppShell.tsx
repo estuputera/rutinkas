@@ -32,6 +32,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext.tsx';
+import { evaluateChallenge } from '../../lib/gamification.ts';
 import { useAuth } from '../auth/AuthGate.tsx';
 import { PWAInstallButton } from '../ui/PWAInstallButton.tsx';
 import type { NavTab, WorkspaceMode } from '../../types/finance.ts';
@@ -84,8 +85,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   } = useFinance();
   const { user: cloudUser } = useAuth();
 
-  const claimableCount =
-    state.gamification.challenges.filter((c) => c.status === 'completed').length;
+  const claimableCount = state.gamification.challenges.filter(
+    (c) => c.status !== 'claimed' && evaluateChallenge(c, state).isComplete,
+  ).length;
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);

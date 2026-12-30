@@ -1,5 +1,17 @@
-import type { Challenge, FinanceState, SelfReward } from '../types/finance.ts';
+import type { Challenge, FinanceState, SelfReward, Wallet } from '../types/finance.ts';
 import { getCurrentMonthKey, shiftMonthKey } from '../lib/format.ts';
+
+export const DEFAULT_CASH_WALLET: Wallet = {
+  id: 'w_cash',
+  name: 'Cash',
+  kind: 'tunai',
+  workspace: 'pribadi',
+  initialBalance: 0,
+  color: '#be123c',
+  accountHint: 'Uang tunai di dompet fisik',
+  cardSkinId: 'cash_100k',
+  cardLast4: '100K',
+};
 
 export const DEFAULT_MONTHLY_TARGETS = {
   spendingCapAmount: 1_000_000,
@@ -272,14 +284,14 @@ export function createSeedState(): FinanceState {
       },
       {
         id: 'w_tunai',
-        name: 'Tunai',
+        name: 'Cash',
         kind: 'tunai',
         workspace: 'pribadi',
         initialBalance: 1250000,
-        color: '#0d9488',
-        accountHint: 'Dompet fisik harian',
-        cardSkinId: 'bni_taplus_muda',
-        cardLast4: '1234',
+        color: '#be123c',
+        accountHint: 'Uang tunai di dompet fisik',
+        cardSkinId: 'cash_100k',
+        cardLast4: '100K',
       },
       {
         id: 'w_ewallet',
@@ -1157,6 +1169,7 @@ export function createSeedState(): FinanceState {
       ],
       rewardPocketBalance: 120000,
       starterPackV2Applied: true,
+      cashWalletSeeded: true,
       challenges: clonePresetChallenges().map((c) =>
         c.id === 'ch_disiplin_mencatat' ? { ...c, currentValue: 5 } : c,
       ),
@@ -1324,6 +1337,7 @@ export function createEmptyState(): FinanceState {
         cardSkinId: 'bca_blue_gpn',
         cardLast4: '4821',
       },
+      { ...DEFAULT_CASH_WALLET },
       {
         id: 'w_default_kerja',
         name: 'Rekening Operasional',
@@ -1358,6 +1372,7 @@ export function createEmptyState(): FinanceState {
       rewards: clonePresetRewards(),
       rewardPocketBalance: 0,
       starterPackV2Applied: true,
+      cashWalletSeeded: true,
     },
     autoDetect: {
       enabled: false,

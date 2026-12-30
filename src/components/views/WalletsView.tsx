@@ -98,6 +98,17 @@ export function WalletsView() {
   const pribadiTotal = pribadiWallets.reduce((s, w) => s + (balances.get(w.id) ?? 0), 0);
   const kerjaTotal = kerjaWallets.reduce((s, w) => s + (balances.get(w.id) ?? 0), 0);
 
+  const openCashPresetForm = () => {
+    const cashSkin = getCardSkinById('cash_100k') ?? getCardSkinById('cash_tunai')!;
+    setName('Cash');
+    setKind('tunai');
+    setWorkspace(workspaceMode === 'pekerjaan' ? 'pekerjaan' : 'pribadi');
+    setInitialBalance('0');
+    setAccountHint('Uang tunai di dompet fisik');
+    setCardSkinId(cashSkin.id);
+    setCardLast4(cashSkin.defaultLast4);
+    setWalletModal({ open: true });
+  };
   const resolveWalletSkin = (wallet: Wallet): CardSkin =>
     getCardSkinById(wallet.cardSkinId) ??
     getDefaultSkinForWallet(wallet.name, wallet.kind, wallet.workspace, wallet.accountHint);
@@ -132,7 +143,10 @@ export function WalletsView() {
     e.preventDefault();
     if (!name.trim()) return;
     const chosenSkin = getCardSkinById(cardSkinId) ?? getCardSkinById('bca_blue_gpn')!;
-    const cleanedLast4 = cardLast4.replace(/\D/g, '').slice(-4) || chosenSkin.defaultLast4;
+    const cleanedLast4 =
+      kind === 'tunai' || chosenSkin.type === 'tunai'
+        ? chosenSkin.defaultLast4
+        : cardLast4.replace(/\D/g, '').slice(-4) || chosenSkin.defaultLast4;
     const payload = {
       name: name.trim(),
       kind,
@@ -164,15 +178,27 @@ export function WalletsView() {
 
   const handleConfirmSkin = (skin: CardSkin) => {
     if (skinPicker.mode === 'wallet' && skinPicker.wallet) {
+      const nextLast4 =
+        skin.type === 'tunai'
+          ? skin.defaultLast4
+          : skinPicker.wallet.cardLast4 === 'CASH' || skinPicker.wallet.cardLast4 === '100K'
+            ? skin.defaultLast4
+            : (skinPicker.wallet.cardLast4 ?? skin.defaultLast4);
       updateWallet(skinPicker.wallet.id, {
         cardSkinId: skin.id,
         color: skin.brandColor,
-        cardLast4: skinPicker.wallet.cardLast4 ?? skin.defaultLast4,
+        cardLast4: nextLast4,
+        ...(skin.type === 'tunai' ? { kind: 'tunai' as WalletKind } : {}),
       });
       notify(`Tampilan kartu "${skinPicker.wallet.name}" diganti ke ${skin.bank} ${skin.name}.`, 'success');
     } else {
       setCardSkinId(skin.id);
-      if (!cardLast4) setCardLast4(skin.defaultLast4);
+      if (skin.type === 'tunai') {
+        setKind('tunai');
+        setCardLast4(skin.defaultLast4);
+      } else if (!cardLast4 || cardLast4 === 'CASH' || cardLast4 === '100K') {
+        setCardLast4(skin.defaultLast4);
+      }
     }
     setSkinPicker((prev) => ({ ...prev, open: false }));
   };
@@ -294,6 +320,13 @@ export function WalletsView() {
           </button>
           <button
             type="button"
+            onClick={openCashPresetForm}
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300 whitespace-nowrap"
+          >
+            + Dompet Cash
+          </button>
+          <button
+            type="button"
             onClick={() => openForm()}
             className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
           >
@@ -396,7 +429,17 @@ export function WalletsView() {
                   <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">Jenis</label>
                   <select
                     value={kind}
-                    onChange={(e) => setKind(e.target.value as WalletKind)}
+                    onChange={(e) => {
+                      const nextKind = e.target.value as WalletKind;
+                      setKind(nextKind);
+                      if (nextKind === 'tunai') {
+                        const currSkin = getCardSkinById(cardSkinId);
+                        if (!currSkin || currSkin.type !== 'tunai') {
+                          setCardSkinId('cash_100k');
+                          setCardLast4('100K');
+                        }
+                      }
+                    }}
                     className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
                     <option value="bank">Rekening Bank</option>
@@ -428,15 +471,23 @@ export function WalletsView() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">4 Digit Akhir</label>
-                  <input
-                    maxLength={4}
-                    inputMode="numeric"
-                    value={cardLast4}
-                    onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="1234"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    {kind === 'tunai' ? 'Label Kartu' : '4 Digit Akhir'}
+                  </label>
+                  {kind === 'tunai' ? (
+                    <div className="flex h-[38px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-2 font-mono text-xs font-bold text-rose-700 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-300">
+                      {previewSkin.id === 'cash_100k' ? 'Rp 100K' : 'CASH'}
+                    </div>
+                  ) : (
+                    <input
+                      maxLength={4}
+                      inputMode="numeric"
+                      value={cardLast4}
+                      onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="1234"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  )}
                 </div>
               </div>
               <div>

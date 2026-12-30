@@ -20,6 +20,7 @@ interface CardSkinPickerModalProps {
 
 const TYPE_FILTER_OPTIONS: Array<{ value: 'semua' | CardSkinType; label: string }> = [
   { value: 'semua', label: 'Semua Jenis' },
+  { value: 'tunai', label: 'Cash / Tunai' },
   { value: 'debit', label: 'Debit' },
   { value: 'kredit', label: 'Kredit' },
   { value: 'ewallet', label: 'E-Wallet' },

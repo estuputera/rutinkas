@@ -201,6 +201,10 @@ export interface Challenge {
   deadline?: string;
   status: 'active' | 'completed' | 'claimed';
   categoryKeyword?: string;
+  /** Anti-cheat: tanggal ISO (YYYY-MM-DD) yang sudah lolos verifikasi check-in harian (maks 1x/hari) */
+  checkedDates?: string[];
+  /** Tanggal mulai tantangan (YYYY-MM-DD) */
+  startedAt?: string;
 }
 
 export type RewardUnlockType = 'points' | 'savings' | 'streak';
@@ -233,6 +237,7 @@ export interface GamificationState {
   linkedRewardWalletId?: string;
   linkedRewardFundId?: string;
   starterPackV2Applied?: boolean;
+  cashWalletSeeded?: boolean;
 }
 
 export type AutoDetectMode = 'tanya_dulu' | 'otomatis';

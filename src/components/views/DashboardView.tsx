@@ -52,7 +52,7 @@ import {
   getTransferSubtypeLabel,
   shiftMonthKey,
 } from '../../lib/format.ts';
-import { computeUserLevel } from '../../lib/gamification.ts';
+import { computeUserLevel, evaluateChallenge } from '../../lib/gamification.ts';
 import { AnimatedCounter } from '../ui/AnimatedCounter.tsx';
 import { AnimatedRupiah } from '../ui/AnimatedRupiah.tsx';
 import { CategoryBadgeIcon } from '../ui/CategoryIcon.tsx';
@@ -92,7 +92,13 @@ export function DashboardView() {
     () => computeUserLevel(state.gamification.points),
     [state.gamification.points],
   );
-  const claimableChallenges = state.gamification.challenges.filter((c) => c.status === 'completed').length;
+  const claimableChallenges = useMemo(
+    () =>
+      state.gamification.challenges.filter(
+        (c) => c.status !== 'claimed' && evaluateChallenge(c, state).isComplete,
+      ).length,
+    [state],
+  );
 
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthKey());
   const [chartType, setChartType] = useState<'area' | 'bar'>('area');

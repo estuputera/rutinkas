@@ -1,9 +1,9 @@
-export type CardSkinType = 'debit' | 'kredit' | 'ewallet';
-export type CardNetwork = 'GPN' | 'Mastercard' | 'Visa' | 'QRIS' | 'E-Wallet';
+export type CardSkinType = 'debit' | 'kredit' | 'ewallet' | 'tunai';
+export type CardNetwork = 'GPN' | 'Mastercard' | 'Visa' | 'QRIS' | 'E-Wallet' | 'TUNAI';
 
 export interface CardSkin {
   id: string;
-  bank: 'BNI' | 'BCA' | 'Mandiri' | 'BRI' | 'GoPay' | 'OVO' | 'DANA' | 'ShopeePay';
+  bank: 'BNI' | 'BCA' | 'Mandiri' | 'BRI' | 'GoPay' | 'OVO' | 'DANA' | 'ShopeePay' | 'Cash';
   name: string;
   tier?: string;
   type: CardSkinType;
@@ -12,7 +12,7 @@ export interface CardSkin {
   gradientClass: string;
   textTone: 'light' | 'dark';
   accentColor: string;
-  pattern: 'waves' | 'grid' | 'diagonal' | 'orb' | 'metallic' | 'minimal';
+  pattern: 'waves' | 'grid' | 'diagonal' | 'orb' | 'metallic' | 'minimal' | 'banknote';
   chipTone: 'gold' | 'silver';
   defaultLast4: string;
   brandColor: string;
@@ -380,9 +380,43 @@ export const CARD_SKINS: CardSkin[] = [
     defaultLast4: '3309',
     brandColor: '#ee4d2d',
   },
+  // Cash / Tunai Fisik
+  {
+    id: 'cash_100k',
+    bank: 'Cash',
+    name: 'Uang Rp 100.000',
+    tier: 'Uang Kertas Tunai',
+    type: 'tunai',
+    region: 'Indonesia',
+    network: 'TUNAI',
+    gradientClass: 'from-[#9f1239] via-[#be123c] to-[#e11d48]',
+    textTone: 'light',
+    accentColor: '#fecdd3',
+    pattern: 'banknote',
+    chipTone: 'gold',
+    defaultLast4: '100K',
+    brandColor: '#be123c',
+  },
+  {
+    id: 'cash_tunai',
+    bank: 'Cash',
+    name: 'Dompet Cash / Tunai',
+    tier: 'Uang Tunai',
+    type: 'tunai',
+    region: 'Indonesia',
+    network: 'TUNAI',
+    gradientClass: 'from-emerald-600 via-teal-600 to-emerald-800',
+    textTone: 'light',
+    accentColor: '#6ee7b7',
+    pattern: 'waves',
+    chipTone: 'silver',
+    defaultLast4: 'CASH',
+    brandColor: '#059669',
+  },
 ];
 
 export const BANK_ORDER: CardSkin['bank'][] = [
+  'Cash',
   'BNI',
   'BCA',
   'Mandiri',
@@ -405,6 +439,9 @@ export function getDefaultSkinForWallet(
   accountHint?: string,
 ): CardSkin {
   const hay = `${name} ${accountHint ?? ''}`.toLowerCase();
+  if (kind === 'tunai' || hay.includes('cash') || hay.includes('tunai')) {
+    return getCardSkinById('cash_100k')!;
+  }
   if (hay.includes('bni')) return getCardSkinById('bni_taplus_muda')!;
   if (hay.includes('mandiri')) return getCardSkinById('mandiri_gold')!;
   if (hay.includes('bri')) return getCardSkinById('bri_britama')!;
