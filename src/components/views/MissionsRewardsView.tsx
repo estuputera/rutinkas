@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Check,
   CheckCircle2,
   Coins,
   Flame,
@@ -8,18 +9,22 @@ import {
   Link2,
   Lock,
   Plus,
+  RefreshCw,
   Shield,
   Sparkles,
+  Target,
   Trash2,
   Trophy,
   Wallet as WalletIcon,
   X,
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext.tsx';
+import { DEFAULT_MONTHLY_TARGETS } from '../../data/seedData.ts';
 import { computeWalletBalances } from '../../lib/calculations.ts';
 import {
   formatNumberInput,
   formatRupiah,
+  getCurrentMonthKey,
   parseRupiahInput,
 } from '../../lib/format.ts';
 import {
@@ -66,12 +71,43 @@ export function MissionsRewardsView() {
     depositRewardPocket,
     depositToReward,
     claimReward,
+    applyStarterMissionsPack,
+    updateIntrospection,
+    setActiveTab,
     openTransactionModal,
   } = useFinance();
 
   const gam = state.gamification;
+  const intro = state.introspection;
+  const currentMonth = getCurrentMonthKey();
   const levelInfo = useMemo(() => computeUserLevel(gam.points), [gam.points]);
   const weeklyDays = useMemo(() => getWeeklyCalendar(gam.loggedDates), [gam.loggedDates]);
+
+  const personalSpentThisMonth = useMemo(
+    () =>
+      state.transactions
+        .filter(
+          (tx) =>
+            tx.type === 'pengeluaran' &&
+            tx.date.startsWith(currentMonth) &&
+            (intro.spendingCapWalletId
+              ? tx.walletId === intro.spendingCapWalletId
+              : tx.workspace === 'pribadi'),
+        )
+        .reduce((sum, tx) => sum + tx.amount, 0),
+    [state.transactions, currentMonth, intro.spendingCapWalletId],
+  );
+
+  const hasNetWorthThisMonth = useMemo(
+    () => intro.snapshots.some((s) => s.monthKey === currentMonth),
+    [intro.snapshots, currentMonth],
+  );
+  const extraSavingsTarget =
+    intro.monthlyExtraSavingsTarget ?? DEFAULT_MONTHLY_TARGETS.monthlyExtraSavingsTarget;
+  const extraSavingsDone = intro.extraSavingsDoneMonth === currentMonth;
+  const monthlyReviewDone = intro.monthlyReviewDoneMonth === currentMonth;
+  const spendingCapTarget = intro.spendingCapAmount || DEFAULT_MONTHLY_TARGETS.spendingCapAmount;
+  const spendingCapUnderLimit = personalSpentThisMonth <= spendingCapTarget;
   const walletBalances = useMemo(
     () => computeWalletBalances(state.wallets, state.transactions),
     [state.wallets, state.transactions],
@@ -414,6 +450,215 @@ export function MissionsRewardsView() {
         </motion.div>
       </section>
 
+      {/* Target Finansial Bulanan (5 Target) */}
+      <motion.section variants={cardVariants} className="bento-card p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+              <Target className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Target Finansial Bulanan
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                5 target disiplin inti bulan ini — tersinkron otomatis ke Supabase
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => applyStarterMissionsPack({ includeMonthlyTargets: true })}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Sinkronkan Paket Misi &amp; Target</span>
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {/* 1. Spending Cap */}
+          <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  1. Spending Cap
+                </span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                    spendingCapUnderLimit
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                  }`}
+                >
+                  {spendingCapUnderLimit ? 'Aman' : 'Lewat'}
+                </span>
+              </div>
+              <p className="mt-1.5 font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                {formatRupiah(spendingCapTarget)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Terpakai {formatRupiah(personalSpentThisMonth)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('introspeksi')}
+              className="mt-3 text-left text-[11px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+            >
+              Atur di Introspeksi →
+            </button>
+          </div>
+
+          {/* 2. Investasi rutin */}
+          <button
+            type="button"
+            onClick={() => updateIntrospection({ investedThisMonth: !intro.investedThisMonth })}
+            className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors ${
+              intro.investedThisMonth
+                ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/35'
+                : 'border-slate-200/80 bg-slate-50/70 hover:bg-slate-100/80 dark:border-slate-800 dark:bg-slate-900/50'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  2. Investasi Rutin
+                </span>
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-md ${
+                    intro.investedThisMonth
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800'
+                  }`}
+                >
+                  {intro.investedThisMonth && <Check className="h-3.5 w-3.5" />}
+                </span>
+              </div>
+              <p className="mt-1.5 font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                {formatRupiah(intro.autoInvestMonthlyAmount || DEFAULT_MONTHLY_TARGETS.autoInvestMonthlyAmount)}
+              </p>
+            </div>
+            <p className="mt-3 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {intro.investedThisMonth ? 'Sudah setor bulan ini' : 'Ketuk untuk tandai selesai'}
+            </p>
+          </button>
+
+          {/* 3. Tabungan tambahan */}
+          <button
+            type="button"
+            onClick={() =>
+              updateIntrospection({
+                extraSavingsDoneMonth: extraSavingsDone ? undefined : currentMonth,
+              })
+            }
+            className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors ${
+              extraSavingsDone
+                ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/35'
+                : 'border-slate-200/80 bg-slate-50/70 hover:bg-slate-100/80 dark:border-slate-800 dark:bg-slate-900/50'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  3. Tabungan Tambahan
+                </span>
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-md ${
+                    extraSavingsDone
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800'
+                  }`}
+                >
+                  {extraSavingsDone && <Check className="h-3.5 w-3.5" />}
+                </span>
+              </div>
+              <p className="mt-1.5 font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                {formatRupiah(extraSavingsTarget)}
+              </p>
+            </div>
+            <p className="mt-3 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {extraSavingsDone ? 'Tercapai bulan ini' : 'Ketuk untuk tandai selesai'}
+            </p>
+          </button>
+
+          {/* 4. Evaluasi keuangan */}
+          <button
+            type="button"
+            onClick={() =>
+              updateIntrospection({
+                monthlyReviewDoneMonth: monthlyReviewDone ? undefined : currentMonth,
+              })
+            }
+            className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors ${
+              monthlyReviewDone
+                ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/35'
+                : 'border-slate-200/80 bg-slate-50/70 hover:bg-slate-100/80 dark:border-slate-800 dark:bg-slate-900/50'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  4. Evaluasi Keuangan
+                </span>
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-md ${
+                    monthlyReviewDone
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800'
+                  }`}
+                >
+                  {monthlyReviewDone && <Check className="h-3.5 w-3.5" />}
+                </span>
+              </div>
+              <p className="mt-1.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                1 kali/bulan
+              </p>
+            </div>
+            <p className="mt-3 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {monthlyReviewDone ? 'Sudah dievaluasi' : 'Ketuk jika sudah cek laporan'}
+            </p>
+          </button>
+
+          {/* 5. Catat net worth */}
+          <div
+            className={`flex flex-col justify-between rounded-2xl border p-3.5 ${
+              hasNetWorthThisMonth
+                ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/35'
+                : 'border-slate-200/80 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/50'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  5. Catat Net Worth
+                </span>
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-md ${
+                    hasNetWorthThisMonth
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800'
+                  }`}
+                >
+                  {hasNetWorthThisMonth && <Check className="h-3.5 w-3.5" />}
+                </span>
+              </div>
+              <p className="mt-1.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                1 kali/bulan
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('introspeksi')}
+              className="mt-3 text-left text-[11px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+            >
+              {hasNetWorthThisMonth ? 'Snapshot tercatat ✓' : 'Catat snapshot →'}
+            </button>
+          </div>
+        </div>
+      </motion.section>
+
       {/* Tantangan Keuangan Section */}
       <motion.section variants={cardVariants} className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -483,7 +728,9 @@ export function MissionsRewardsView() {
                   <div>
                     <div className="mb-1.5 flex items-baseline justify-between text-xs">
                       <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
-                        {Math.min(ch.targetValue, dynamicValue)} / {ch.targetValue} {ch.unitLabel}
+                        {ch.unitLabel === 'Rp'
+                          ? `${formatRupiah(Math.min(ch.targetValue, dynamicValue))} / ${formatRupiah(ch.targetValue)}`
+                          : `${Math.min(ch.targetValue, dynamicValue)} / ${ch.targetValue} ${ch.unitLabel}`}
                       </span>
                       <span className="text-[11px] text-slate-500">
                         {isClaimed ? 'Terklaim' : isComplete ? 'Siap Klaim!' : 'Berjalan'}
@@ -513,15 +760,24 @@ export function MissionsRewardsView() {
                       Klaim +{ch.rewardPoints} Poin
                     </motion.button>
                   ) : (
-                    ch.kind === 'custom' && (
+                    (ch.kind === 'custom' || ch.kind === 'budget_cap') && (
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.96 }}
-                        onClick={() => incrementChallenge(ch.id, 1)}
+                        onClick={() =>
+                          incrementChallenge(
+                            ch.id,
+                            ch.unitLabel === 'Rp' ? 10000 : 1,
+                          )
+                        }
                         className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        Catat Progres (+1 {ch.unitLabel})
+                        {ch.targetValue === 1
+                          ? 'Tandai Selesai'
+                          : ch.unitLabel === 'Rp'
+                            ? 'Catat Progres (+Rp10.000)'
+                            : `Catat Progres (+1 ${ch.unitLabel})`}
                       </motion.button>
                     )
                   )}

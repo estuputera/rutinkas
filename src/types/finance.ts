@@ -139,6 +139,7 @@ export interface Settings {
   activeWorkspace: WorkspaceMode;
   theme: ThemeMode;
   autoSaveVoice?: boolean;
+  hideBalances?: boolean;
 }
 
 export interface TransactionFilterPreset {
@@ -231,6 +232,7 @@ export interface GamificationState {
   linkedRewardType?: 'wallet' | 'fund';
   linkedRewardWalletId?: string;
   linkedRewardFundId?: string;
+  starterPackV2Applied?: boolean;
 }
 
 export type AutoDetectMode = 'tanya_dulu' | 'otomatis';
@@ -321,6 +323,9 @@ export interface IntrospectionState {
   autoInvestMonthlyAmount: number;
   autoInvestDay: number;
   investedThisMonth: boolean;
+  monthlyExtraSavingsTarget?: number;
+  extraSavingsDoneMonth?: string; // YYYY-MM
+  monthlyReviewDoneMonth?: string; // YYYY-MM
   horizonProfile: AgeHorizonProfile;
   checklist: AuditChecklistState;
   rentVsBuy: RentVsBuyInputs;

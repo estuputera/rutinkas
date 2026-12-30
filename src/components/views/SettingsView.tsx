@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Download,
+  Eye,
+  EyeOff,
   Moon,
   Pencil,
   Play,
@@ -95,6 +97,8 @@ export function SettingsView() {
     state,
     theme,
     toggleTheme,
+    hideBalances,
+    toggleHideBalances,
     setActiveTab,
     pendingAutoDetectCount,
     updateAutoDetectSettings,
@@ -330,6 +334,42 @@ export function SettingsView() {
           className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
         >
           {theme === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+        </button>
+      </section>
+
+      {/* 0.1 Mode Privasi (Sembunyikan Nominal Uang) */}
+      <section className="bento-card flex flex-wrap items-center justify-between gap-4 p-5 sm:p-6">
+        <div className="flex items-center gap-3.5">
+          <div
+            className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+              hideBalances
+                ? 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400'
+                : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400'
+            }`}
+          >
+            {hideBalances ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              Mode Privasi (Sembunyikan Tampilan Uang)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {hideBalances
+                ? 'Nominal saldo dan transaksi disamarkan (Rp ••••••). Cetak PDF invoice & ekspor CSV tetap menampilkan angka asli.'
+                : 'Aktifkan untuk menyamarkan seluruh angka Rupiah di layar saat membuka aplikasi di tempat umum.'}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={toggleHideBalances}
+          className={`rounded-xl border px-4 py-2 text-xs font-semibold transition-colors ${
+            hideBalances
+              ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+              : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
+          }`}
+        >
+          {hideBalances ? 'Tampilkan Nominal' : 'Sembunyikan Nominal'}
         </button>
       </section>
 

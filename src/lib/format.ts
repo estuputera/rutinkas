@@ -7,7 +7,24 @@ import type {
   Wallet,
 } from '../types/finance.ts';
 
-export function formatRupiah(amount: number, showSign = false): string {
+let globalPrivacyHidden = false;
+
+export function setPrivacyMode(hidden: boolean): void {
+  globalPrivacyHidden = hidden;
+}
+
+export function isPrivacyModeEnabled(): boolean {
+  return globalPrivacyHidden;
+}
+
+export function formatRupiah(
+  amount: number,
+  showSign = false,
+  options?: { forceVisible?: boolean },
+): string {
+  if (globalPrivacyHidden && !options?.forceVisible) {
+    return 'Rp ••••••';
+  }
   const abs = Math.round(Math.abs(amount));
   const formatted = new Intl.NumberFormat('id-ID', {
     minimumFractionDigits: 0,
@@ -22,7 +39,13 @@ export function formatRupiah(amount: number, showSign = false): string {
   return `Rp ${formatted}`;
 }
 
-export function formatRupiahCompact(amount: number): string {
+export function formatRupiahCompact(
+  amount: number,
+  options?: { forceVisible?: boolean },
+): string {
+  if (globalPrivacyHidden && !options?.forceVisible) {
+    return 'Rp •••';
+  }
   const abs = Math.abs(amount);
   const sign = amount < 0 ? '-' : '';
   if (abs >= 1_000_000_000) {

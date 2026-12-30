@@ -10,6 +10,10 @@ coverage/
 .vercel
 android/
 release-apk/
+desktop-windows/node_modules/
+desktop-windows/dist/
+desktop-windows/release/
+desktop-windows/build/
 *.zip
 sakuharian-backup*.json
 .aistudio/artifacts/brain/7a8176f2-cf9d-4380-9f14-43ef41568f14/

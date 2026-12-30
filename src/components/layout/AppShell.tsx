@@ -7,6 +7,8 @@ import {
   Cloud,
   CloudOff,
   Compass,
+  Eye,
+  EyeOff,
   Flame,
   FolderKanban,
   LayoutDashboard,
@@ -70,6 +72,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setWorkspaceMode,
     theme,
     toggleTheme,
+    hideBalances,
+    toggleHideBalances,
     openTransactionModal,
     dueRecurringRules,
     currentStreak,
@@ -105,11 +109,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           defaultType: 'pengeluaran',
           defaultWorkspace: workspaceMode === 'pekerjaan' ? 'pekerjaan' : 'pribadi',
         });
+      } else if (e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        toggleHideBalances();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openTransactionModal, workspaceMode]);
+  }, [openTransactionModal, workspaceMode, toggleHideBalances]);
 
   const handleNavClick = (id: NavTab) => {
     setActiveTab(id);
@@ -499,6 +506,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Flame className="h-3.5 w-3.5 fill-amber-500 text-orange-500" />
               </motion.span>
               <span className="font-mono tabular-nums">{currentStreak}</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleHideBalances}
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                hideBalances
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                  : 'border-slate-200/80 bg-white/80 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+              aria-label={hideBalances ? 'Tampilkan nominal uang' : 'Sembunyikan nominal uang'}
+              title={hideBalances ? 'Tampilkan nominal uang (Tekan H)' : 'Sembunyikan nominal uang (Tekan H)'}
+            >
+              {hideBalances ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              <span className="hidden xl:inline">{hideBalances ? 'Tersembunyi' : 'Privasi'}</span>
             </button>
             <button
               type="button"

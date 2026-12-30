@@ -476,12 +476,12 @@ export function buildInvoiceWhatsAppMessage(params: {
       : `Berikut rincian tagihan invoice kami:`,
     `• No. Invoice: ${invoice.invoiceNumber}`,
     ...(projectName ? [`• Proyek: ${projectName}`] : []),
-    `• Total Tagihan: ${formatRupiah(invoice.amount)}`,
-    ...(invoice.paidAmount > 0 ? [`• Sudah Dibayar: ${formatRupiah(invoice.paidAmount)}`] : []),
+    `• Total Tagihan: ${formatRupiah(invoice.amount, false, { forceVisible: true })}`,
+    ...(invoice.paidAmount > 0 ? [`• Sudah Dibayar: ${formatRupiah(invoice.paidAmount, false, { forceVisible: true })}`] : []),
     ...(isPaid
       ? [`• Status: LUNAS`]
       : [
-          `• Sisa Pembayaran: *${formatRupiah(remaining)}*`,
+          `• Sisa Pembayaran: *${formatRupiah(remaining, false, { forceVisible: true })}*`,
           `• Jatuh Tempo: ${formatDateID(invoice.dueDate)}`,
         ]),
   ];

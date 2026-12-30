@@ -287,7 +287,7 @@ export function InvoicePrintModal({
                           )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-4 text-right font-mono text-sm font-semibold tabular-nums text-slate-900">
-                          {formatRupiah(invoice.amount)}
+                          {formatRupiah(invoice.amount, false, { forceVisible: true })}
                         </td>
                       </tr>
                     </tbody>
@@ -300,19 +300,19 @@ export function InvoicePrintModal({
                     <div className="flex justify-between text-slate-600">
                       <span>Total Tagihan</span>
                       <span className="font-mono font-semibold tabular-nums text-slate-900">
-                        {formatRupiah(invoice.amount)}
+                        {formatRupiah(invoice.amount, false, { forceVisible: true })}
                       </span>
                     </div>
                     <div className="flex justify-between text-slate-600">
                       <span>Sudah Dibayar</span>
                       <span className="font-mono font-semibold tabular-nums text-emerald-700">
-                        {formatRupiah(invoice.paidAmount)}
+                        {formatRupiah(invoice.paidAmount, false, { forceVisible: true })}
                       </span>
                     </div>
                     <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold text-slate-900">
                       <span>Sisa Tagihan</span>
                       <span className="font-mono tabular-nums text-emerald-700">
-                        {remaining > 0 ? formatRupiah(remaining) : 'LUNAS'}
+                        {remaining > 0 ? formatRupiah(remaining, false, { forceVisible: true }) : 'LUNAS'}
                       </span>
                     </div>
                   </div>

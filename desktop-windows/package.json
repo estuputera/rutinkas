@@ -1,0 +1,50 @@
+{
+  "name": "sakuharian-desktop",
+  "productName": "SakuHarian",
+  "version": "1.0.0",
+  "description": "SakuHarian — Aplikasi Desktop Manajemen Keuangan Pribadi & Pekerjaan untuk Windows",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.sakuharian.desktop",
+    "productName": "SakuHarian",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "dist/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "SakuHarian-Setup-Windows.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SakuHarian",
+      "uninstallDisplayName": "SakuHarian"
+    }
+  }
+}

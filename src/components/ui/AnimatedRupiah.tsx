@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
+import { useFinance } from '../../context/FinanceContext.tsx';
 import { formatRupiah } from '../../lib/format.ts';
 
 interface AnimatedRupiahProps {
@@ -9,6 +10,7 @@ interface AnimatedRupiahProps {
 }
 
 export function AnimatedRupiah({ value, showSign = false, className = '' }: AnimatedRupiahProps) {
+  const { hideBalances } = useFinance();
   const prefersReduced = useReducedMotion();
   const [displayValue, setDisplayValue] = useState(value);
   const prevRef = useRef(value);
@@ -17,7 +19,7 @@ export function AnimatedRupiah({ value, showSign = false, className = '' }: Anim
   useEffect(() => {
     const start = prevRef.current;
     const end = value;
-    if (prefersReduced || start === end) {
+    if (hideBalances || prefersReduced || start === end) {
       setDisplayValue(end);
       prevRef.current = end;
       return;
@@ -49,11 +51,14 @@ export function AnimatedRupiah({ value, showSign = false, className = '' }: Anim
       }
       prevRef.current = end;
     };
-  }, [value, prefersReduced]);
+  }, [value, prefersReduced, hideBalances]);
 
   return (
-    <span className={`font-mono tabular-nums ${className}`}>
-      {formatRupiah(displayValue, showSign)}
+    <span
+      className={`font-mono tabular-nums ${className}`}
+      aria-label={hideBalances ? 'Nominal disembunyikan' : undefined}
+    >
+      {hideBalances ? 'Rp ••••••' : formatRupiah(displayValue, showSign)}
     </span>
   );
 }

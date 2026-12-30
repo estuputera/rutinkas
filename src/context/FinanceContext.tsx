@@ -32,8 +32,20 @@ import type {
   WishlistItem,
   WorkspaceMode,
 } from '../types/finance.ts';
-import { createEmptyState, createSeedState } from '../data/seedData.ts';
-import { advanceRecurringDate, formatRupiah, generateId, getTodayISO } from '../lib/format.ts';
+import {
+  clonePresetChallenges,
+  clonePresetRewards,
+  createEmptyState,
+  createSeedState,
+  DEFAULT_MONTHLY_TARGETS,
+} from '../data/seedData.ts';
+import {
+  advanceRecurringDate,
+  formatRupiah,
+  generateId,
+  getTodayISO,
+  setPrivacyMode,
+} from '../lib/format.ts';
 import { computeCurrentStreak, triggerConfetti } from '../lib/gamification.ts';
 import {
   parseBankNotification,
@@ -65,6 +77,8 @@ interface FinanceContextValue {
   setWorkspaceMode: (mode: WorkspaceMode) => void;
   theme: ThemeMode;
   toggleTheme: () => void;
+  hideBalances: boolean;
+  toggleHideBalances: () => void;
   txFilterPreset: TransactionFilterPreset | null;
   clearTxFilterPreset: () => void;
   navigateToTransactions: (preset?: TransactionFilterPreset) => void;
@@ -173,6 +187,7 @@ interface FinanceContextValue {
   depositRewardPocket: (amount: number, sourceWalletId?: string) => void;
   depositToReward: (rewardId: string, amount: number, sourceWalletId?: string) => void;
   claimReward: (id: string) => boolean;
+  applyStarterMissionsPack: (options?: { includeMonthlyTargets?: boolean }) => void;
 
   // Deteksi Otomatis Notifikasi Bank & E-Wallet
   pendingAutoDetectCount: number;
@@ -487,6 +502,8 @@ export const FinanceProvider: React.FC<{
 
   const workspaceMode = state.settings.activeWorkspace;
   const theme = state.settings.theme;
+  const hideBalances = Boolean(state.settings.hideBalances);
+  setPrivacyMode(hideBalances);
 
   const setWorkspaceMode = useCallback((mode: WorkspaceMode) => {
     setState((prev) => ({
@@ -503,6 +520,20 @@ export const FinanceProvider: React.FC<{
         theme: prev.settings.theme === 'dark' ? 'light' : 'dark',
       },
     }));
+  }, []);
+
+  const toggleHideBalances = useCallback(() => {
+    setState((prev) => {
+      const nextHidden = !prev.settings.hideBalances;
+      setPrivacyMode(nextHidden);
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          hideBalances: nextHidden,
+        },
+      };
+    });
   }, []);
 
   const navigateToTransactions = useCallback((preset?: TransactionFilterPreset) => {
@@ -1665,6 +1696,70 @@ export const FinanceProvider: React.FC<{
     [state.gamification.rewards, state.gamification.points, streakMeta.currentStreak, notify],
   );
 
+  const applyStarterMissionsPack = useCallback(
+    (options?: { includeMonthlyTargets?: boolean; silent?: boolean }) => {
+      const presetChallenges = clonePresetChallenges();
+      const presetRewards = clonePresetRewards();
+
+      setState((prev) => {
+        const existingChIds = new Set(prev.gamification.challenges.map((c) => c.id));
+        const existingChTitles = new Set(
+          prev.gamification.challenges.map((c) => c.title.trim().toLowerCase()),
+        );
+        const missingChallenges = presetChallenges.filter(
+          (c) => !existingChIds.has(c.id) && !existingChTitles.has(c.title.trim().toLowerCase()),
+        );
+
+        const existingRwIds = new Set(prev.gamification.rewards.map((r) => r.id));
+        const existingRwTitles = new Set(
+          prev.gamification.rewards.map((r) => r.title.trim().toLowerCase()),
+        );
+        const missingRewards = presetRewards.filter(
+          (r) => !existingRwIds.has(r.id) && !existingRwTitles.has(r.title.trim().toLowerCase()),
+        );
+
+        return {
+          ...prev,
+          gamification: {
+            ...prev.gamification,
+            starterPackV2Applied: true,
+            challenges: [...prev.gamification.challenges, ...missingChallenges],
+            rewards: [...prev.gamification.rewards, ...missingRewards],
+          },
+          introspection: options?.includeMonthlyTargets
+            ? {
+                ...prev.introspection,
+                spendingCapAmount: DEFAULT_MONTHLY_TARGETS.spendingCapAmount,
+                autoInvestMonthlyAmount: DEFAULT_MONTHLY_TARGETS.autoInvestMonthlyAmount,
+                monthlyExtraSavingsTarget: DEFAULT_MONTHLY_TARGETS.monthlyExtraSavingsTarget,
+              }
+            : {
+                ...prev.introspection,
+                monthlyExtraSavingsTarget:
+                  prev.introspection.monthlyExtraSavingsTarget ??
+                  DEFAULT_MONTHLY_TARGETS.monthlyExtraSavingsTarget,
+              },
+        };
+      });
+
+      if (!options?.silent) {
+        notify(
+          options?.includeMonthlyTargets
+            ? '10 Tantangan, 10 Self-Reward & Target Bulanan (Rp1jt / Rp100rb) diterapkan dan disinkronkan ke Supabase!'
+            : '10 Tantangan & 10 Self-Reward disinkronkan ke Supabase!',
+          'reward',
+        );
+      }
+    },
+    [notify],
+  );
+
+  // Otomatis sinkronkan 10 Tantangan & 10 Self-Reward ke akun Supabase lama sekali saja (non-destruktif)
+  useEffect(() => {
+    if (state.gamification.starterPackV2Applied) return;
+    applyStarterMissionsPack({ includeMonthlyTargets: false, silent: true });
+  }, [state.gamification.starterPackV2Applied, applyStarterMissionsPack]);
+
   // Deteksi Otomatis Notifikasi Bank & E-Wallet
   const pendingAutoDetectCount = useMemo(
     () => state.autoDetect.logs.filter((l) => l.status === 'menunggu').length,
@@ -2333,6 +2428,8 @@ export const FinanceProvider: React.FC<{
     setWorkspaceMode,
     theme,
     toggleTheme,
+    hideBalances,
+    toggleHideBalances,
     txFilterPreset,
     clearTxFilterPreset,
     navigateToTransactions,
@@ -2388,6 +2485,7 @@ export const FinanceProvider: React.FC<{
     depositRewardPocket,
     depositToReward,
     claimReward,
+    applyStarterMissionsPack,
     pendingAutoDetectCount,
     simulatedBanner,
     dismissSimulatedBanner,

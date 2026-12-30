@@ -1,0 +1,97 @@
+name: Build Windows Desktop Installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build SakuHarian Windows Setup (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web bundle (Vite)
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+        run: npm run build
+
+      - name: Prepare desktop assets & Windows icon (.ico)
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pillow
+          python desktop-windows/make_ico.py
+          if (Test-Path desktop-windows/dist) { Remove-Item -Recurse -Force desktop-windows/dist }
+          Copy-Item -Recurse -Force dist desktop-windows/dist
+
+      - name: Install Electron & electron-builder
+        working-directory: desktop-windows
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows NSIS Installer (.exe)
+        working-directory: desktop-windows
+        run: npm run dist:win
+
+      - name: Verify installer output
+        shell: pwsh
+        run: |
+          Get-ChildItem desktop-windows/release/*.exe | Select-Object Name, Length
+
+      - name: Upload Windows Installer to GitHub Actions Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SakuHarian-Windows-Setup
+          path: desktop-windows/release/SakuHarian-Setup-Windows.exe
+          retention-days: 30
+
+      - name: Publish Windows Installer to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "desktop-latest"
+          $title = "SakuHarian Windows Desktop Installer (Terbaru)"
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $tag = $env:GITHUB_REF_NAME
+            $title = "SakuHarian $($env:GITHUB_REF_NAME)"
+          }
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $buildDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm UTC")
+          $notes = @(
+            "Build otomatis installer desktop Windows SakuHarian dari commit ``$shortSha`` ($buildDate).",
+            "",
+            "### Cara Pasang di Windows",
+            "1. Unduh file **SakuHarian-Setup-Windows.exe** di bagian Assets di bawah.",
+            "2. Jalankan file installer (jika Windows SmartScreen muncul, klik **More info** -> **Run anyway**).",
+            "3. SakuHarian akan terpasang dengan shortcut di Desktop & Start Menu."
+          ) -join "`n"
+          $exePath = "desktop-windows/release/SakuHarian-Setup-Windows.exe"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exePath --clobber
+            gh release edit $tag --title $title --notes $notes
+          } else {
+            gh release create $tag $exePath --title $title --notes $notes
+          }
