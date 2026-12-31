@@ -3,7 +3,6 @@ import type {
   Challenge,
   FinanceState,
   GamificationState,
-  Transaction,
 } from '../types/finance.ts';
 import { formatRupiah, getCurrentMonthKey, getTodayISO } from './format.ts';
 
@@ -455,7 +454,6 @@ export function evaluateChallenge(
 export function computeChallengeProgress(
   challenge: Challenge,
   gamification: GamificationState,
-  transactions: Transaction[],
 ): number {
   if (challenge.status === 'claimed') return challenge.targetValue;
   const { currentStreak } = computeCurrentStreak(gamification.loggedDates, false);

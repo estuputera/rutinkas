@@ -84,3 +84,27 @@ set
     'autoInvestMonthlyAmount', 100000,
     'monthlyExtraSavingsTarget', 100000
   );
+
+-- Pastikan setiap akun juga memiliki dompet "Cash" (tunai) jika belum ada
+insert into public.wallets (
+  id, user_id, name, kind, workspace, initial_balance, color, account_hint, card_skin_id, card_last4
+)
+select
+  'w_cash',
+  up.user_id,
+  'Cash',
+  'tunai',
+  'pribadi',
+  0,
+  '#059669',
+  'Uang tunai di dompet fisik',
+  'cash_tunai',
+  'CASH'
+from public.user_profiles up
+where not exists (
+  select 1
+  from public.wallets w
+  where w.user_id = up.user_id
+    and (w.kind = 'tunai' or lower(w.name) like '%cash%')
+)
+on conflict (user_id, id) do nothing;

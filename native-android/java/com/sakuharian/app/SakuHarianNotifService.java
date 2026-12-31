@@ -29,9 +29,11 @@ public class SakuHarianNotifService extends NotificationListenerService {
     private static final String TAG = "SakuHarianNotif";
     public static final String PREFS_NAME = "sakuharian_notif_queue";
     public static final String KEY_PENDING = "pending_notifications";
-    private static final int MAX_PENDING = 30;
+    public static final String KEY_PENDING_ACTIONS = "pending_actions";
+    private static final int MAX_PENDING = 40;
     private static final long DEDUPE_WINDOW_MS = 15_000L;
 
+    // Package bank & e-wallet Indonesia yang didukung penuh
     private static final Set<String> BANK_PACKAGES = new HashSet<>(Arrays.asList(
             "com.bca",
             "com.bca.mybca.omni.android",
@@ -45,11 +47,11 @@ public class SakuHarianNotifService extends NotificationListenerService {
             "id.dana",
             "com.shopee.id",
             "com.shopeepay.id",
-            "id.co.bankbkemobile.digitalbank",
-            "com.jago.digitalBanking",
-            "com.bcadigital.blu",
-            "com.btpn.dc",
-            "id.co.cimbniaga.mobile.android"
+            "id.co.bankbkemobile.digitalbank", // SeaBank
+            "com.jago.digitalBanking",         // Bank Jago
+            "com.bcadigital.blu",              // Blu by BCA Digital
+            "com.btpn.dc",                     // Jenius (SMBC/BTPN)
+            "id.co.cimbniaga.mobile.android"   // CIMB Niaga / OCTO Mobile
     ));
 
     private static final Pattern AMOUNT_PATTERN = Pattern.compile(
@@ -57,7 +59,7 @@ public class SakuHarianNotifService extends NotificationListenerService {
     );
 
     private static final Pattern TX_KEYWORD_PATTERN = Pattern.compile(
-            "(?i)(pembayaran|transfer|berhasil|sukses|qris|keluar|masuk|debit|kredit|diterima|top\\s?up|bayar|saldo)"
+            "(?i)(pembayaran|transfer|berhasil|sukses|qris|keluar|masuk|debit|kredit|diterima|top\\s?up|bayar|saldo|transaksi)"
     );
 
     private final Map<String, Long> recentFingerprints = new HashMap<>();
@@ -95,6 +97,7 @@ public class SakuHarianNotifService extends NotificationListenerService {
 
         // Deduplikasi notifikasi berulang dalam jendela 15 detik
         long now = System.currentTimeMillis();
+        long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : now;
         String fingerprint = pkg + "|" + combined;
         synchronized (recentFingerprints) {
             Long lastSeen = recentFingerprints.get(fingerprint);
@@ -108,17 +111,29 @@ public class SakuHarianNotifService extends NotificationListenerService {
         }
 
         try {
+            String appLabel = resolveAppLabel(pkg);
+            String notifId = "nat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+            String finalBody = body.isEmpty() ? title : body;
+
             JSONObject payload = new JSONObject();
-            payload.put("id", "nat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+            payload.put("id", notifId);
             payload.put("packageName", pkg);
-            payload.put("appLabel", resolveAppLabel(pkg));
+            payload.put("appLabel", appLabel);
             payload.put("title", title);
-            payload.put("text", body.isEmpty() ? title : body);
-            payload.put("postedAt", formatIsoUtc(sbn.getPostTime() > 0 ? sbn.getPostTime() : now));
+            payload.put("text", finalBody);
+            payload.put("postTime", postTime);
+            payload.put("postedAt", formatIsoUtc(postTime));
 
             boolean delivered = NotifListenerPlugin.dispatchNotification(payload);
             if (!delivered) {
                 enqueuePendingNotification(this, payload);
+                // Munculkan notifikasi interaktif langsung di status bar Android saat app tertutup
+                NotifListenerPlugin.postBackgroundDetectedNotification(
+                        this,
+                        notifId,
+                        appLabel,
+                        finalBody
+                );
             }
         } catch (Exception e) {
             Log.w(TAG, "Failed to process bank notification", e);
@@ -129,6 +144,7 @@ public class SakuHarianNotifService extends NotificationListenerService {
         String p = pkg.toLowerCase(Locale.ROOT);
         return p.contains("bca")
                 || p.contains("bni")
+                || p.contains("wondr")
                 || p.contains("mandiri")
                 || p.contains("livin")
                 || p.contains("bri")
@@ -137,6 +153,14 @@ public class SakuHarianNotifService extends NotificationListenerService {
                 || p.contains("ovo")
                 || p.contains("dana")
                 || p.contains("shopee")
+                || p.contains("jago")
+                || p.contains("blu")
+                || p.contains("seabank")
+                || p.contains("bankbke")
+                || p.contains("jenius")
+                || p.contains("btpn")
+                || p.contains("cimb")
+                || p.contains("octo")
                 || p.contains("qris")
                 || p.contains("bank");
     }
@@ -159,9 +183,25 @@ public class SakuHarianNotifService extends NotificationListenerService {
     }
 
     public static synchronized void enqueuePendingNotification(Context ctx, JSONObject item) {
+        enqueueJsonItem(ctx, KEY_PENDING, item);
+    }
+
+    public static synchronized JSONArray drainPendingNotifications(Context ctx) {
+        return drainJsonArray(ctx, KEY_PENDING);
+    }
+
+    public static synchronized void enqueuePendingAction(Context ctx, JSONObject item) {
+        enqueueJsonItem(ctx, KEY_PENDING_ACTIONS, item);
+    }
+
+    public static synchronized JSONArray drainPendingActions(Context ctx) {
+        return drainJsonArray(ctx, KEY_PENDING_ACTIONS);
+    }
+
+    private static void enqueueJsonItem(Context ctx, String key, JSONObject item) {
         try {
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String raw = prefs.getString(KEY_PENDING, "[]");
+            String raw = prefs.getString(key, "[]");
             JSONArray arr = new JSONArray(raw);
             arr.put(item);
             JSONArray trimmed = new JSONArray();
@@ -169,16 +209,16 @@ public class SakuHarianNotifService extends NotificationListenerService {
             for (int i = start; i < arr.length(); i++) {
                 trimmed.put(arr.get(i));
             }
-            prefs.edit().putString(KEY_PENDING, trimmed.toString()).apply();
+            prefs.edit().putString(key, trimmed.toString()).apply();
         } catch (Exception e) {
-            Log.w(TAG, "Failed to enqueue pending notification", e);
+            Log.w(TAG, "Failed to enqueue item for " + key, e);
         }
     }
 
-    public static synchronized JSONArray drainPendingNotifications(Context ctx) {
+    private static JSONArray drainJsonArray(Context ctx, String key) {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String raw = prefs.getString(KEY_PENDING, "[]");
-        prefs.edit().remove(KEY_PENDING).apply();
+        String raw = prefs.getString(key, "[]");
+        prefs.edit().remove(key).apply();
         try {
             return new JSONArray(raw);
         } catch (Exception e) {

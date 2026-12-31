@@ -189,18 +189,11 @@ export function MissionsRewardsView() {
     const rw = claimChoiceReward;
     setClaimChoiceReward(null);
     setPoppedCardId(rw.id);
-    const ok = claimReward(rw.id);
+    claimReward(rw.id, {
+      recordExpense,
+      sourceWalletId: targetTransferWalletId ?? personalWallets[0]?.id,
+    });
     window.setTimeout(() => setPoppedCardId(null), 650);
-    if (ok && recordExpense) {
-      openTransactionModal({
-        defaultTab: 'manual',
-        defaultType: 'pengeluaran',
-        defaultWorkspace: 'pribadi',
-        defaultAmount: rw.costAmount,
-        defaultWalletId: targetTransferWalletId ?? personalWallets[0]?.id,
-        defaultNote: `Self-Reward: ${rw.title}`,
-      });
-    }
   };
 
   const openDepositModal = (targetId: string, defaultAmount: string) => {

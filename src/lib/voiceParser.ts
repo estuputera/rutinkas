@@ -54,6 +54,76 @@ function getYesterdayISO(): string {
   return `${y}-${m}-${d}`;
 }
 
+const INDONESIAN_UNITS: Record<string, number> = {
+  nol: 0,
+  satu: 1,
+  dua: 2,
+  tiga: 3,
+  empat: 4,
+  lima: 5,
+  enam: 6,
+  tujuh: 7,
+  delapan: 8,
+  sembilan: 9,
+  sepuluh: 10,
+  sebelas: 11,
+};
+
+function parseIndonesianWordAmount(text: string): number {
+  const normalized = text
+    .toLowerCase()
+    .replace(/\bsetengah\s+juta\b/g, ' 500000 ')
+    .replace(/\bsejuta\b/g, ' satu juta ')
+    .replace(/\bseribu\b/g, ' satu ribu ')
+    .replace(/\bseratus\b/g, ' satu ratus ');
+
+  const tokens = normalized.split(/[^a-z0-9]+/).filter(Boolean);
+  let total = 0;
+  let current = 0;
+  let sawNumberWord = false;
+
+  for (const tok of tokens) {
+    if (tok in INDONESIAN_UNITS) {
+      current += INDONESIAN_UNITS[tok];
+      sawNumberWord = true;
+    } else if (tok === 'belas') {
+      const teenBase = current % 10;
+      current = current - teenBase + (teenBase > 0 ? teenBase + 10 : 11);
+      sawNumberWord = true;
+    } else if (tok === 'puluh') {
+      const tensBase = current % 10 || 1;
+      current = current - (current % 10) + tensBase * 10;
+      sawNumberWord = true;
+    } else if (tok === 'ratus') {
+      const hundredsBase = current % 10 || 1;
+      current = current - (current % 10) + hundredsBase * 100;
+      sawNumberWord = true;
+    } else if (tok === 'ribu') {
+      const mult = current > 0 ? current : 1;
+      total += mult * 1_000;
+      current = 0;
+      sawNumberWord = true;
+    } else if (tok === 'juta') {
+      const mult = current > 0 ? current : 1;
+      total += mult * 1_000_000;
+      current = 0;
+      sawNumberWord = true;
+    } else if (/^\d+$/.test(tok) && Number(tok) >= 1000 && !sawNumberWord) {
+      // biarkan ditangani extractor angka
+      continue;
+    } else if (sawNumberWord && (total > 0 || current > 0)) {
+      // berhenti setelah blok angka kata selesai agar kata lain tidak merusak hasil
+      if (total >= 1_000 || current >= 1_000) break;
+      total = 0;
+      current = 0;
+      sawNumberWord = false;
+    }
+  }
+
+  const candidate = total + current;
+  return candidate >= 500 ? candidate : 0;
+}
+
 function extractSpokenAmount(text: string): number {
   const cleaned = text.toLowerCase().replace(/rp\.?\s*/g, '');
 
@@ -79,14 +149,10 @@ function extractSpokenAmount(text: string): number {
     if (unit === 'ratus' || unit === 'rt') return Math.round(num * 100);
   }
 
-  // Format "sejuta" / "seratus ribu" / "lima puluh ribu"
-  if (/\bsejuta\b/.test(cleaned)) return 1_000_000;
-  if (/\bseratus\s*ribu\b/.test(cleaned)) return 100_000;
-  if (/\blima\s*puluh\s*ribu\b/.test(cleaned)) return 50_000;
-  if (/\bdua\s*puluh\s*lima\s*ribu\b/.test(cleaned)) return 25_000;
-  if (/\bdua\s*puluh\s*ribu\b/.test(cleaned)) return 20_000;
-  if (/\bsepuluh\s*ribu\b/.test(cleaned)) return 10_000;
-  if (/\blima\s*ribu\b/.test(cleaned)) return 5_000;
+  // Format angka kata Bahasa Indonesia majemuk:
+  // "tiga puluh lima ribu", "dua ratus lima puluh ribu", "satu juta dua ratus ribu", "tujuh belas ribu lima ratus"
+  const spokenWordVal = parseIndonesianWordAmount(cleaned);
+  if (spokenWordVal > 0) return spokenWordVal;
 
   // Fallback angka murni >= 500
   const plain = cleaned.match(/\b(\d{4,})\b/);

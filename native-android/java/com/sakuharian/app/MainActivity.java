@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NotifListenerPlugin.class);
         super.onCreate(savedInstanceState);
+        NotifListenerPlugin.ensureNotificationChannels(this);
 
         Window window = getWindow();
         if (window != null) {

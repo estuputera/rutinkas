@@ -1,5 +1,5 @@
 -- ============================================================
--- SakuHarian / RutinKas — Full Relational Supabase Schema
+-- SakuHarian — Full Relational Supabase Schema
 -- Jalankan script ini di Supabase Dashboard > SQL Editor
 -- Aman dijalankan ulang (idempotent).
 -- ============================================================
@@ -247,3 +247,256 @@ begin
     execute format('create policy "rls_delete_%I" on public.%I for delete using (auth.uid() = user_id);', tbl, tbl);
   end loop;
 end $$;
+
+-- ============================================================
+-- FOREIGN KEY CONSTRAINTS (Idempotent, composite user_id + id)
+-- ============================================================
+do $$
+begin
+  -- invoices.project_id -> projects (CASCADE saat proyek dihapus)
+  if not exists (
+    select 1 from pg_constraint where conname = 'fk_invoices_project'
+  ) then
+    alter table public.invoices
+      add constraint fk_invoices_project
+      foreign key (user_id, project_id)
+      references public.projects (user_id, id)
+      on delete cascade
+      not valid;
+  end if;
+
+  -- transactions.wallet_id -> wallets (RESTRICT agar saldo tidak yatim)
+  if not exists (
+    select 1 from pg_constraint where conname = 'fk_transactions_wallet'
+  ) then
+    alter table public.transactions
+      add constraint fk_transactions_wallet
+      foreign key (user_id, wallet_id)
+      references public.wallets (user_id, id)
+      on delete cascade
+      not valid;
+  end if;
+
+  -- transactions.to_wallet_id -> wallets (SET NULL)
+  if not exists (
+    select 1 from pg_constraint where conname = 'fk_transactions_to_wallet'
+  ) then
+    alter table public.transactions
+      add constraint fk_transactions_to_wallet
+      foreign key (user_id, to_wallet_id)
+      references public.wallets (user_id, id)
+      on delete set null (to_wallet_id)
+      not valid;
+  end if;
+
+  -- transactions.category_id -> categories (SET NULL)
+  if not exists (
+    select 1 from pg_constraint where conname = 'fk_transactions_category'
+  ) then
+    alter table public.transactions
+      add constraint fk_transactions_category
+      foreign key (user_id, category_id)
+      references public.categories (user_id, id)
+      on delete set null (category_id)
+      not valid;
+  end if;
+
+  -- transactions.project_id -> projects (SET NULL)
+  if not exists (
+    select 1 from pg_constraint where conname = 'fk_transactions_project'
+  ) then
+    alter table public.transactions
+      add constraint fk_transactions_project
+      foreign key (user_id, project_id)
+      references public.projects (user_id, id)
+      on delete set null (project_id)
+      not valid;
+  end if;
+
+  -- transactions.invoice_id -> invoices (SET NULL)
+  if not exists (
+    select 1 from pg_constraint where conname = 'fk_transactions_invoice'
+  ) then
+    alter table public.transactions
+      add constraint fk_transactions_invoice
+      foreign key (user_id, invoice_id)
+      references public.invoices (user_id, id)
+      on delete set null (invoice_id)
+      not valid;
+  end if;
+
+  -- recurring_rules.project_id -> projects (SET NULL)
+  if not exists (
+    select 1 from pg_constraint where conname = 'fk_recurring_project'
+  ) then
+    alter table public.recurring_rules
+      add constraint fk_recurring_project
+      foreign key (user_id, project_id)
+      references public.projects (user_id, id)
+      on delete set null (project_id)
+      not valid;
+  end if;
+
+  -- sinking_funds.wallet_id -> wallets (SET NULL)
+  if not exists (
+    select 1 from pg_constraint where conname = 'fk_sinking_funds_wallet'
+  ) then
+    alter table public.sinking_funds
+      add constraint fk_sinking_funds_wallet
+      foreign key (user_id, wallet_id)
+      references public.wallets (user_id, id)
+      on delete set null (wallet_id)
+      not valid;
+  end if;
+end $$;
+
+-- ============================================================
+-- SUPABASE REALTIME PUBLICATION (9 Tabel)
+-- ============================================================
+do $$
+declare
+  tbl text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach tbl in array array[
+      'user_profiles',
+      'wallets',
+      'categories',
+      'projects',
+      'invoices',
+      'transactions',
+      'recurring_rules',
+      'sinking_funds',
+      'transaction_templates'
+    ]
+    loop
+      if not exists (
+        select 1 from pg_publication_tables
+        where pubname = 'supabase_realtime'
+          and schemaname = 'public'
+          and tablename = tbl
+      ) then
+        execute format('alter publication supabase_realtime add table public.%I;', tbl);
+      end if;
+    end loop;
+  end if;
+end $$;
+
+-- ============================================================
+-- ATOMIC RPC: Ganti seluruh state user dalam 1 transaksi DB
+-- (Mencegah partial failure saat reset / import backup JSON)
+-- ============================================================
+create or replace function public.replace_user_finance_state(payload jsonb)
+returns jsonb
+language plpgsql
+security invoker
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Autentikasi diperlukan.';
+  end if;
+
+  delete from public.transactions where user_id = uid;
+  delete from public.invoices where user_id = uid;
+  delete from public.recurring_rules where user_id = uid;
+  delete from public.sinking_funds where user_id = uid;
+  delete from public.transaction_templates where user_id = uid;
+  delete from public.projects where user_id = uid;
+  delete from public.categories where user_id = uid;
+  delete from public.wallets where user_id = uid;
+
+  insert into public.wallets (id, user_id, name, kind, workspace, initial_balance, color, account_hint, card_skin_id, card_last4)
+  select
+    w->>'id', uid, w->>'name', w->>'kind', w->>'workspace',
+    coalesce((w->>'initialBalance')::bigint, 0),
+    coalesce(w->>'color', '#059669'),
+    w->>'accountHint', w->>'cardSkinId', w->>'cardLast4'
+  from jsonb_array_elements(coalesce(payload->'wallets', '[]'::jsonb)) w;
+
+  insert into public.categories (id, user_id, name, type, workspace, color, monthly_budget)
+  select
+    c->>'id', uid, c->>'name', c->>'type', c->>'workspace',
+    coalesce(c->>'color', '#64748b'),
+    (c->>'monthlyBudget')::bigint
+  from jsonb_array_elements(coalesce(payload->'categories', '[]'::jsonb)) c;
+
+  insert into public.projects (id, user_id, name, client_name, contract_value, budget_limit, status, color, notes, created_at)
+  select
+    p->>'id', uid, p->>'name', coalesce(p->>'clientName', ''),
+    coalesce((p->>'contractValue')::bigint, 0),
+    coalesce((p->>'budgetLimit')::bigint, 0),
+    coalesce(p->>'status', 'aktif'),
+    coalesce(p->>'color', '#4f46e5'),
+    coalesce(p->>'notes', ''),
+    coalesce(p->>'createdAt', current_date::text)
+  from jsonb_array_elements(coalesce(payload->'projects', '[]'::jsonb)) p;
+
+  insert into public.invoices (id, user_id, invoice_number, project_id, client_name, amount, paid_amount, issue_date, due_date, status, note)
+  select
+    i->>'id', uid, i->>'invoiceNumber', i->>'projectId', coalesce(i->>'clientName', ''),
+    coalesce((i->>'amount')::bigint, 0),
+    coalesce((i->>'paidAmount')::bigint, 0),
+    (i->>'issueDate')::date, (i->>'dueDate')::date,
+    coalesce(i->>'status', 'draft'),
+    coalesce(i->>'note', '')
+  from jsonb_array_elements(coalesce(payload->'invoices', '[]'::jsonb)) i;
+
+  insert into public.transactions (id, user_id, date, amount, type, transfer_subtype, workspace, wallet_id, to_wallet_id, category_id, project_id, invoice_id, note, is_recurring, recurring_rule_id, source, notification_source, created_at)
+  select
+    t->>'id', uid, (t->>'date')::date, coalesce((t->>'amount')::bigint, 0),
+    t->>'type', t->>'transferSubtype', t->>'workspace', t->>'walletId',
+    t->>'toWalletId', t->>'categoryId', t->>'projectId', t->>'invoiceId',
+    coalesce(t->>'note', ''),
+    coalesce((t->>'isRecurring')::boolean, false),
+    t->>'recurringRuleId', t->>'source', t->>'notificationSource',
+    coalesce((t->>'createdAt')::timestamptz, now())
+  from jsonb_array_elements(coalesce(payload->'transactions', '[]'::jsonb)) t;
+
+  insert into public.recurring_rules (id, user_id, title, amount, type, workspace, wallet_id, category_id, project_id, frequency, next_date, active)
+  select
+    r->>'id', uid, r->>'title', coalesce((r->>'amount')::bigint, 0),
+    r->>'type', r->>'workspace', r->>'walletId', r->>'categoryId', r->>'projectId',
+    r->>'frequency', (r->>'nextDate')::date,
+    coalesce((r->>'active')::boolean, true)
+  from jsonb_array_elements(coalesce(payload->'recurringRules', '[]'::jsonb)) r;
+
+  insert into public.sinking_funds (id, user_id, name, workspace, target_amount, current_amount, target_date, wallet_id, color, category)
+  select
+    f->>'id', uid, f->>'name', f->>'workspace',
+    coalesce((f->>'targetAmount')::bigint, 0),
+    coalesce((f->>'currentAmount')::bigint, 0),
+    (f->>'targetDate')::date, f->>'walletId',
+    coalesce(f->>'color', '#059669'),
+    coalesce(f->>'category', '')
+  from jsonb_array_elements(coalesce(payload->'sinkingFunds', '[]'::jsonb)) f;
+
+  insert into public.transaction_templates (id, user_id, label, amount, type, workspace, wallet_id, category_id, note, color, icon_key)
+  select
+    tp->>'id', uid, tp->>'label', coalesce((tp->>'amount')::bigint, 0),
+    tp->>'type', tp->>'workspace', tp->>'walletId', tp->>'categoryId',
+    coalesce(tp->>'note', ''),
+    coalesce(tp->>'color', '#059669'),
+    tp->>'iconKey'
+  from jsonb_array_elements(coalesce(payload->'templates', '[]'::jsonb)) tp;
+
+  insert into public.user_profiles (user_id, version, settings, gamification, auto_detect, introspection)
+  values (
+    uid,
+    coalesce((payload->>'version')::integer, 1),
+    coalesce(payload->'settings', '{}'::jsonb),
+    coalesce(payload->'gamification', '{}'::jsonb),
+    coalesce(payload->'autoDetect', '{}'::jsonb),
+    coalesce(payload->'introspection', '{}'::jsonb)
+  )
+  on conflict (user_id) do update set
+    version = excluded.version,
+    settings = excluded.settings,
+    gamification = excluded.gamification,
+    auto_detect = excluded.auto_detect,
+    introspection = excluded.introspection;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;

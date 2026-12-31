@@ -107,9 +107,20 @@ export function isValidSupabaseUrl(raw: unknown): raw is string {
 export function isValidFinanceStateObject(raw: unknown): raw is Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
   const rec = raw as Record<string, unknown>;
-  return (
-    Array.isArray(rec.wallets) &&
-    Array.isArray(rec.categories) &&
-    Array.isArray(rec.transactions)
-  );
+  const requiredArrays = ['wallets', 'categories', 'transactions'] as const;
+  if (!requiredArrays.every((k) => Array.isArray(rec[k]))) return false;
+
+  const optionalArrays = [
+    'projects',
+    'invoices',
+    'recurringRules',
+    'sinkingFunds',
+    'templates',
+  ] as const;
+  for (const key of optionalArrays) {
+    if (key in rec && rec[key] !== undefined && !Array.isArray(rec[key])) {
+      return false;
+    }
+  }
+  return true;
 }

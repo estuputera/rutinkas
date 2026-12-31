@@ -258,6 +258,7 @@ export interface AutoDetectState {
   mode: AutoDetectMode;
   enabledSources: NotificationSourceId[];
   logs: DetectedNotificationLog[];
+  merchantCategoryRules?: Record<string, string>; // key: merchant lowercase, value: categoryId
 }
 
 export interface SimulatedPushBanner {

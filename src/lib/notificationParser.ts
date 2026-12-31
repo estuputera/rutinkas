@@ -6,6 +6,11 @@ export type NotificationSourceId =
   | 'Mandiri'
   | 'BRI'
   | 'BNI'
+  | 'Jago'
+  | 'Blu'
+  | 'SeaBank'
+  | 'Jenius'
+  | 'CIMB'
   | 'GoPay'
   | 'OVO'
   | 'DANA'
@@ -26,6 +31,11 @@ export const NOTIFICATION_SOURCES: NotificationSourceMeta[] = [
   { id: 'BCA', label: 'BCA', packageHint: 'com.bca', kind: 'bank', accent: '#005caa', defaultSkinId: 'bca_blue_gpn' },
   { id: 'Mandiri', label: 'Mandiri', packageHint: 'id.bmri.livin', kind: 'bank', accent: '#003d79', defaultSkinId: 'mandiri_gold' },
   { id: 'BRI', label: 'BRI', packageHint: 'id.co.bri.brimo', kind: 'bank', accent: '#00529c', defaultSkinId: 'bri_britama' },
+  { id: 'Jago', label: 'Bank Jago', packageHint: 'com.jago.digitalBanking', kind: 'bank', accent: '#f59e0b', defaultSkinId: 'bca_gold_mc' },
+  { id: 'Blu', label: 'Blu by BCA', packageHint: 'com.bcadigital.blu', kind: 'bank', accent: '#0ea5e9', defaultSkinId: 'bca_xpresi' },
+  { id: 'SeaBank', label: 'SeaBank', packageHint: 'id.co.bankbkemobile.digitalbank', kind: 'bank', accent: '#f97316', defaultSkinId: 'ewallet_shopeepay' },
+  { id: 'Jenius', label: 'Jenius', packageHint: 'com.btpn.dc', kind: 'bank', accent: '#0284c7', defaultSkinId: 'bca_blue_mc' },
+  { id: 'CIMB', label: 'CIMB Niaga', packageHint: 'id.co.cimbniaga.mobile.android', kind: 'bank', accent: '#b91c1c', defaultSkinId: 'mandiri_platinum' },
   { id: 'GoPay', label: 'GoPay', packageHint: 'com.gojek.app', kind: 'ewallet', accent: '#00aa13', defaultSkinId: 'ewallet_gopay' },
   { id: 'OVO', label: 'OVO', packageHint: 'ovo.id', kind: 'ewallet', accent: '#4c3494', defaultSkinId: 'ewallet_ovo' },
   { id: 'DANA', label: 'DANA', packageHint: 'id.dana', kind: 'ewallet', accent: '#118eea', defaultSkinId: 'ewallet_dana' },
@@ -117,6 +127,11 @@ function detectSource(payload: IncomingNotificationPayload): NotificationSourceI
   if (payload.sourceHint) return payload.sourceHint;
   const hay = `${payload.packageName ?? ''} ${payload.title ?? ''} ${payload.text}`.toLowerCase();
 
+  if (hay.includes('jago') || hay.includes('com.jago')) return 'Jago';
+  if (hay.includes('blu by bca') || hay.includes('bcadigital') || /\bblu\b/.test(hay)) return 'Blu';
+  if (hay.includes('seabank') || hay.includes('bankbke')) return 'SeaBank';
+  if (hay.includes('jenius') || hay.includes('com.btpn.dc')) return 'Jenius';
+  if (hay.includes('cimb') || hay.includes('octo mobile') || hay.includes('octo')) return 'CIMB';
   if (hay.includes('bni') || hay.includes('src.com.bni') || hay.includes('wondr')) return 'BNI';
   if (hay.includes('bca') || hay.includes('com.bca')) return 'BCA';
   if (hay.includes('mandiri') || hay.includes('livin') || hay.includes('bmri')) return 'Mandiri';
@@ -176,6 +191,7 @@ export function parseBankNotification(
   wallets: Wallet[],
   categories: Category[],
   projects: Project[],
+  merchantCategoryRules?: Record<string, string>,
 ): ParsedNotificationResult {
   const rawText = payload.text.trim();
   const lower = `${payload.title ?? ''} ${rawText}`.toLowerCase();
@@ -289,13 +305,33 @@ export function parseBankNotification(
 
   let matchedCategory: Category | undefined;
   let fallbackCategoryLabel = type === 'pemasukan' ? 'Pemasukan Lain' : 'Belanja';
-  for (const r of rules) {
-    if (r.pattern.test(lower)) {
-      fallbackCategoryLabel = r.fallbackLabel;
-      matchedCategory =
-        eligible.find((c) => c.name.toLowerCase().includes(r.match)) ??
-        categories.find((c) => c.type === type && c.name.toLowerCase().includes(r.match));
-      if (matchedCategory) break;
+
+  // Prioritaskan aturan auto-kategori per merchant yang disimpan pengguna
+  if (merchantCategoryRules) {
+    const merchantKey = merchant.trim().toLowerCase();
+    const mappedCatId =
+      merchantCategoryRules[merchantKey] ??
+      Object.entries(merchantCategoryRules).find(
+        ([k]) => k && (merchantKey.includes(k) || lower.includes(k)),
+      )?.[1];
+    if (mappedCatId) {
+      const ruleCat = categories.find((c) => c.id === mappedCatId);
+      if (ruleCat) {
+        matchedCategory = ruleCat;
+        fallbackCategoryLabel = ruleCat.name;
+      }
+    }
+  }
+
+  if (!matchedCategory) {
+    for (const r of rules) {
+      if (r.pattern.test(lower)) {
+        fallbackCategoryLabel = r.fallbackLabel;
+        matchedCategory =
+          eligible.find((c) => c.name.toLowerCase().includes(r.match)) ??
+          categories.find((c) => c.type === type && c.name.toLowerCase().includes(r.match));
+        if (matchedCategory) break;
+      }
     }
   }
   if (!matchedCategory) {

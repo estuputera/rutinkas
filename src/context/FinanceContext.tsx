@@ -65,7 +65,12 @@ import {
   loadOfflineQueue,
   saveOfflineQueue,
 } from '../lib/offlineQueue.ts';
-import { getNativeNotifBridge } from '../lib/nativeNotifBridge.ts';
+import {
+  emitNativeLocalNotification,
+  getNativeNotifBridge,
+  type NativeNotificationAction,
+} from '../lib/nativeNotifBridge.ts';
+import { findDuplicateTransaction } from '../lib/duplicateDetector.ts';
 import {
   fetchAllFinanceDataFromSupabase,
   replaceAllUserDatabaseInSupabase,
@@ -192,7 +197,10 @@ interface FinanceContextValue {
   }) => void;
   depositRewardPocket: (amount: number, sourceWalletId?: string) => void;
   depositToReward: (rewardId: string, amount: number, sourceWalletId?: string) => void;
-  claimReward: (id: string) => boolean;
+  claimReward: (
+    id: string,
+    options?: { recordExpense?: boolean; sourceWalletId?: string },
+  ) => boolean;
   applyStarterMissionsPack: (options?: { includeMonthlyTargets?: boolean }) => void;
 
   // Deteksi Otomatis Notifikasi Bank & E-Wallet
@@ -201,6 +209,8 @@ interface FinanceContextValue {
   dismissSimulatedBanner: () => void;
   updateAutoDetectSettings: (partial: Partial<Pick<AutoDetectState, 'enabled' | 'mode'>>) => void;
   toggleAutoDetectSource: (sourceId: NotificationSourceId) => void;
+  setMerchantCategoryRule: (merchant: string, categoryId: string) => void;
+  deleteMerchantCategoryRule: (merchant: string) => void;
   simulateIncomingNotification: (
     payload: IncomingNotificationPayload,
     options?: { forceMode?: AutoDetectMode },
@@ -614,7 +624,7 @@ export const FinanceProvider: React.FC<{
       }
 
       setState((prev) => {
-        const shouldTransfer = toWalletId && toWalletId !== allocationSuggestion.walletId;
+        const shouldTransfer = Boolean(toWalletId && toWalletId !== allocationSuggestion.walletId);
         const newTx: Transaction[] = shouldTransfer
           ? [
               {
@@ -632,13 +642,26 @@ export const FinanceProvider: React.FC<{
             ]
           : [];
 
+        // Cegah hitung ganda: hanya tambah saldo sinking fund bila dompet tertautnya cocok dengan toWalletId
+        // (atau jika tidak ada transfer dompet dan sinking fund tertaut ke dompet asal / tanpa dompet)
         const updatedFunds = prev.sinkingFunds.map((fund) => {
+          const matchesTargetWallet = shouldTransfer
+            ? !fund.walletId || fund.walletId === toWalletId
+            : !fund.walletId || fund.walletId === allocationSuggestion.walletId;
+
+          if (!matchesTargetWallet) return fund;
+
           if (fund.id === taxFundId && allocationSuggestion.taxAmount > 0) {
-            return { ...fund, currentAmount: fund.currentAmount + allocationSuggestion.taxAmount };
+            return {
+              ...fund,
+              walletId: fund.walletId ?? (shouldTransfer ? toWalletId : allocationSuggestion.walletId),
+              currentAmount: fund.currentAmount + allocationSuggestion.taxAmount,
+            };
           }
           if (fund.id === equipFundId && allocationSuggestion.equipmentAmount > 0) {
             return {
               ...fund,
+              walletId: fund.walletId ?? (shouldTransfer ? toWalletId : allocationSuggestion.walletId),
               currentAmount: fund.currentAmount + allocationSuggestion.equipmentAmount,
             };
           }
@@ -1024,32 +1047,68 @@ export const FinanceProvider: React.FC<{
     const due = state.recurringRules.filter((r) => r.active && r.nextDate <= today);
     if (due.length === 0) return;
 
-    const newTxs: Transaction[] = due.map((rule) => ({
-      id: generateId('tx'),
-      date: rule.nextDate,
-      amount: rule.amount,
-      type: rule.type,
-      workspace: rule.workspace,
-      walletId: rule.walletId,
-      categoryId: rule.categoryId,
-      projectId: rule.projectId,
-      note: `${rule.title} (Otomatis Berulang)`,
-      isRecurring: true,
-      recurringRuleId: rule.id,
-      createdAt: new Date().toISOString(),
-    }));
+    const newTxs: Transaction[] = [];
+    const nextDatesMap = new Map<string, string>();
+    let workIncomeTotal = 0;
+    let workIncomeWalletId = '';
+    let workIncomeNote = '';
+
+    for (const rule of due) {
+      let cursor = rule.nextDate;
+      let count = 0;
+      const MAX_CATCHUP = 12;
+
+      while (cursor <= today && count < MAX_CATCHUP) {
+        newTxs.push({
+          id: generateId('tx'),
+          date: cursor,
+          amount: rule.amount,
+          type: rule.type,
+          workspace: rule.workspace,
+          walletId: rule.walletId,
+          categoryId: rule.categoryId,
+          projectId: rule.projectId,
+          note: `${rule.title} (Otomatis Berulang)`,
+          isRecurring: true,
+          recurringRuleId: rule.id,
+          createdAt: new Date().toISOString(),
+        });
+
+        if (rule.type === 'pemasukan' && rule.workspace === 'pekerjaan') {
+          workIncomeTotal += rule.amount;
+          workIncomeWalletId = rule.walletId;
+          workIncomeNote = rule.title;
+        }
+
+        const advanced = advanceRecurringDate(cursor, rule.frequency);
+        if (advanced <= cursor) break;
+        cursor = advanced;
+        count += 1;
+      }
+
+      nextDatesMap.set(rule.id, cursor);
+    }
 
     setState((prev) => ({
       ...prev,
       transactions: [...newTxs, ...prev.transactions],
-      recurringRules: prev.recurringRules.map((r) =>
-        r.active && r.nextDate <= today
-          ? { ...r, nextDate: advanceRecurringDate(r.nextDate, r.frequency) }
-          : r,
-      ),
+      recurringRules: prev.recurringRules.map((r) => {
+        const nextDate = nextDatesMap.get(r.id);
+        return nextDate ? { ...r, nextDate } : r;
+      }),
     }));
-    notify(`${due.length} transaksi berulang berhasil dicatat.`);
-  }, [state.recurringRules, notify]);
+
+    notify(`${newTxs.length} transaksi berulang berhasil dicatat.`);
+
+    if (workIncomeTotal > 0 && workIncomeWalletId) {
+      maybeTriggerAllocation(
+        workIncomeTotal,
+        workIncomeWalletId,
+        workIncomeNote || 'Pemasukan Pekerjaan Berulang',
+        state.settings,
+      );
+    }
+  }, [state.recurringRules, state.settings, notify, maybeTriggerAllocation]);
 
   const toggleRecurringRule = useCallback((ruleId: string) => {
     setState((prev) => ({
@@ -1701,7 +1760,10 @@ export const FinanceProvider: React.FC<{
   );
 
   const claimReward = useCallback(
-    (id: string): boolean => {
+    (
+      id: string,
+      options?: { recordExpense?: boolean; sourceWalletId?: string },
+    ): boolean => {
       const rw = state.gamification.rewards.find((r) => r.id === id);
       if (!rw || rw.claimed) return false;
 
@@ -1725,21 +1787,84 @@ export const FinanceProvider: React.FC<{
         }
       }
 
-      setState((prev) => ({
-        ...prev,
-        gamification: {
-          ...prev.gamification,
-          points:
-            rw.unlockType === 'points'
-              ? Math.max(0, prev.gamification.points - (rw.requiredPoints ?? 0))
-              : prev.gamification.points,
-          rewards: prev.gamification.rewards.map((item) =>
-            item.id === id
-              ? { ...item, claimed: true, claimedAt: getTodayISO() }
-              : item,
-          ),
-        },
-      }));
+      setState((prev) => {
+        const gam = prev.gamification;
+        const isSavingsReward = rw.unlockType === 'savings';
+        const deductAmount = isSavingsReward ? Math.max(0, rw.targetSavings ?? rw.costAmount) : 0;
+        const linkedFundId =
+          isSavingsReward && gam.linkedRewardType === 'fund' ? gam.linkedRewardFundId : undefined;
+        const linkedWalletId =
+          isSavingsReward && gam.linkedRewardType === 'wallet'
+            ? gam.linkedRewardWalletId
+            : linkedFundId
+              ? prev.sinkingFunds.find((f) => f.id === linkedFundId)?.walletId
+              : undefined;
+
+        const nextSinkingFunds = linkedFundId
+          ? prev.sinkingFunds.map((f) =>
+              f.id === linkedFundId
+                ? { ...f, currentAmount: Math.max(0, f.currentAmount - deductAmount) }
+                : f,
+            )
+          : prev.sinkingFunds;
+
+        const nextTransactions = [...prev.transactions];
+        if (isSavingsReward && options?.recordExpense) {
+          const rewardCat =
+            prev.categories.find(
+              (c) =>
+                c.type === 'pengeluaran' &&
+                c.workspace === 'pribadi' &&
+                (c.name.toLowerCase().includes('reward') ||
+                  c.name.toLowerCase().includes('hiburan')),
+            ) ?? prev.categories.find((c) => c.type === 'pengeluaran' && c.workspace === 'pribadi');
+          const walletIdForExpense =
+            options.sourceWalletId ||
+            linkedWalletId ||
+            prev.wallets.find((w) => w.workspace === 'pribadi')?.id ||
+            prev.wallets[0]?.id ||
+            '';
+          if (walletIdForExpense) {
+            nextTransactions.unshift({
+              id: generateId('tx'),
+              date: getTodayISO(),
+              amount: rw.costAmount,
+              type: 'pengeluaran',
+              workspace: 'pribadi',
+              walletId: walletIdForExpense,
+              categoryId: rewardCat?.id,
+              note: `Self-Reward: ${rw.title}`,
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+
+        return {
+          ...prev,
+          transactions: nextTransactions,
+          sinkingFunds: nextSinkingFunds,
+          gamification: {
+            ...gam,
+            points:
+              rw.unlockType === 'points'
+                ? Math.max(0, gam.points - (rw.requiredPoints ?? 0))
+                : gam.points,
+            rewardPocketBalance: isSavingsReward
+              ? Math.max(0, gam.rewardPocketBalance - deductAmount)
+              : gam.rewardPocketBalance,
+            rewards: gam.rewards.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    claimed: true,
+                    claimedAt: getTodayISO(),
+                    ...(isSavingsReward ? { savedAmount: 0 } : {}),
+                  }
+                : item,
+            ),
+          },
+        };
+      });
       triggerConfetti('gold');
       notify(`Yay! "${rw.title}" berhasil diklaim. Nikmati hasil disiplinmu!`, 'reward');
       return true;
@@ -1864,6 +1989,45 @@ export const FinanceProvider: React.FC<{
     [notify],
   );
 
+  const setMerchantCategoryRule = useCallback(
+    (merchant: string, categoryId: string) => {
+      const key = merchant.trim().toLowerCase();
+      if (!key || !categoryId) return;
+      const catName = state.categories.find((c) => c.id === categoryId)?.name ?? 'Kategori';
+      setState((prev) => ({
+        ...prev,
+        autoDetect: {
+          ...prev.autoDetect,
+          merchantCategoryRules: {
+            ...(prev.autoDetect.merchantCategoryRules ?? {}),
+            [key]: categoryId,
+          },
+        },
+      }));
+      notify(`Aturan disimpan: "${merchant.trim()}" → ${catName}.`, 'success');
+    },
+    [state.categories, notify],
+  );
+
+  const deleteMerchantCategoryRule = useCallback(
+    (merchant: string) => {
+      const key = merchant.trim().toLowerCase();
+      setState((prev) => {
+        const nextRules = { ...(prev.autoDetect.merchantCategoryRules ?? {}) };
+        delete nextRules[key];
+        return {
+          ...prev,
+          autoDetect: {
+            ...prev.autoDetect,
+            merchantCategoryRules: nextRules,
+          },
+        };
+      });
+      notify(`Aturan auto-kategori untuk "${merchant}" dihapus.`, 'info');
+    },
+    [notify],
+  );
+
   const toggleAutoDetectSource = useCallback((sourceId: NotificationSourceId) => {
     setState((prev) => {
       const exists = prev.autoDetect.enabledSources.includes(sourceId);
@@ -1948,6 +2112,7 @@ export const FinanceProvider: React.FC<{
         state.wallets,
         state.categories,
         state.projects,
+        state.autoDetect.merchantCategoryRules,
       );
 
       if (!state.autoDetect.enabled) {
@@ -1985,6 +2150,49 @@ export const FinanceProvider: React.FC<{
       }, 650);
 
       window.setTimeout(() => {
+        const targetWalletId = parsed.suggestedWalletId ?? state.wallets[0]?.id ?? '';
+        const dup =
+          parsed.amount > 0 && targetWalletId
+            ? findDuplicateTransaction(stateRef.current.transactions, {
+                amount: parsed.amount,
+                walletId: targetWalletId,
+                date: parsed.date || getTodayISO(),
+                type: parsed.type,
+              })
+            : null;
+
+        if (dup) {
+          const newLog: DetectedNotificationLog = {
+            id: logId,
+            rawText: parsed.rawText,
+            receivedAt: new Date().toISOString(),
+            timeLabel: parsed.timeLabel,
+            parsed,
+            status: 'menunggu',
+          };
+          setState((prev) => ({
+            ...prev,
+            autoDetect: {
+              ...prev.autoDetect,
+              logs: [newLog, ...prev.autoDetect.logs].slice(0, 40),
+            },
+          }));
+          setSimulatedBanner((curr) =>
+            curr && curr.id === bannerId ? { ...curr, phase: 'queued' } : curr,
+          );
+          notify(
+            `Potensi duplikat terdeteksi (${formatRupiah(parsed.amount)} di ${parsed.merchant}). Masuk antrean review.`,
+            'info',
+          );
+          void emitNativeLocalNotification({
+            title: `Duplikat? ${parsed.source} · ${formatRupiah(parsed.amount)}`,
+            body: `Transaksi serupa terdeteksi dalam 3 menit di ${parsed.merchant}. Pilih Simpan atau Abaikan.`,
+            mode: 'ask_confirm',
+            logId,
+          });
+          return;
+        }
+
         if (effectiveMode === 'otomatis' && parsed.amount > 0) {
           const created = appendAutoDetectedTransaction(parsed);
           const newLog: DetectedNotificationLog = {
@@ -2007,10 +2215,15 @@ export const FinanceProvider: React.FC<{
             curr && curr.id === bannerId ? { ...curr, phase: 'saved' } : curr,
           );
           const signPrefix = parsed.type === 'pemasukan' ? '+' : '-';
-          notify(
-            `Otomatis tercatat: ${signPrefix}${formatRupiah(parsed.amount)} di ${parsed.merchant} (${parsed.source})`,
-            'reward',
-          );
+          const summaryMsg = `Tercatat Otomatis: ${signPrefix}${formatRupiah(parsed.amount)} • ${parsed.merchant} (${parsed.source})`;
+          notify(summaryMsg, 'reward');
+          void emitNativeLocalNotification({
+            title: 'Tercatat Otomatis',
+            body: `${signPrefix}${formatRupiah(parsed.amount)} • ${parsed.merchant} (${parsed.source})`,
+            mode: 'auto_saved',
+            logId,
+            transactionId: created.id,
+          });
         } else {
           const newLog: DetectedNotificationLog = {
             id: logId,
@@ -2034,6 +2247,12 @@ export const FinanceProvider: React.FC<{
             `Notifikasi ${parsed.source} terdeteksi & masuk antrean review.`,
             'info',
           );
+          void emitNativeLocalNotification({
+            title: `Transaksi Terdeteksi: ${formatRupiah(parsed.amount)}`,
+            body: `Di ${parsed.merchant} (${parsed.source}) — ketuk Simpan atau Abaikan.`,
+            mode: 'ask_confirm',
+            logId,
+          });
         }
       }, 1350);
 
@@ -2050,6 +2269,7 @@ export const FinanceProvider: React.FC<{
       state.autoDetect.enabled,
       state.autoDetect.enabledSources,
       state.autoDetect.mode,
+      state.autoDetect.merchantCategoryRules,
       appendAutoDetectedTransaction,
       notify,
     ],
@@ -2060,6 +2280,12 @@ export const FinanceProvider: React.FC<{
     ((payload: IncomingNotificationPayload) => ParsedNotificationResult) | null
   >(null);
   simulateNotifRef.current = simulateIncomingNotification;
+  const approveDetectedLogRef = useRef<
+    ((logId: string, overrides?: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => void) | null
+  >(null);
+  const ignoreDetectedLogRef = useRef<((logId: string) => void) | null>(null);
+  const deleteTransactionRef = useRef<((id: string) => void) | null>(null);
+  deleteTransactionRef.current = deleteTransaction;
 
   // Hubungkan pendengar notifikasi native Android (Capacitor NotificationListenerService)
   useEffect(() => {
@@ -2069,6 +2295,7 @@ export const FinanceProvider: React.FC<{
 
     let active = true;
     let cleanup: (() => void) | undefined;
+    let cleanupActions: (() => void) | undefined;
 
     bridge
       .startListening((captured) => {
@@ -2099,11 +2326,137 @@ export const FinanceProvider: React.FC<{
         // abaikan bila plugin native belum siap
       });
 
+    if (bridge.startActionListening) {
+      bridge
+        .startActionListening((act: NativeNotificationAction) => {
+          if (!active) return;
+          if (act.action === 'save' && act.logId) {
+            approveDetectedLogRef.current?.(act.logId);
+          } else if (act.action === 'ignore' && act.logId) {
+            ignoreDetectedLogRef.current?.(act.logId);
+          } else if (act.action === 'undo' && act.transactionId) {
+            deleteTransactionRef.current?.(act.transactionId);
+          }
+        })
+        .then((unsub) => {
+          if (!active) unsub();
+          else cleanupActions = unsub;
+        })
+        .catch(() => {
+          // abaikan bila listener aksi belum tersedia
+        });
+    }
+
     return () => {
       active = false;
       cleanup?.();
+      cleanupActions?.();
     };
   }, [state.autoDetect.enabled]);
+
+  // Jadwalkan pengingat Streak harian 20:00 di perangkat Android bila belum mencatat hari ini
+  useEffect(() => {
+    const bridge = getNativeNotifBridge();
+    if (!bridge?.scheduleDailyStreakReminder) return;
+    void bridge.scheduleDailyStreakReminder({
+      enabled: !streakMeta.loggedToday,
+      hour: 20,
+      minute: 0,
+      title: 'Jaga Streak SakuHarian!',
+      body: 'Belum ada transaksi tercatat hari ini. Yuk catat 1 transaksi agar streak tetap menyala!',
+    });
+  }, [streakMeta.loggedToday]);
+
+  // Peringatan anggaran kategori & Spending Cap saat menyentuh 80% / 100%
+  const alertedBudgetKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const currentMonth = getTodayISO().slice(0, 7);
+    const storageKey = `sakuharian_budget_alerts_${userId}_${currentMonth}`;
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        for (const k of JSON.parse(saved) as string[]) alertedBudgetKeysRef.current.add(k);
+      }
+    } catch {
+      // ignore storage error
+    }
+
+    const triggerAlert = (key: string, title: string, body: string, tone: 'info' | 'error') => {
+      if (alertedBudgetKeysRef.current.has(key)) return;
+      alertedBudgetKeysRef.current.add(key);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(Array.from(alertedBudgetKeysRef.current)));
+      } catch {
+        // ignore storage error
+      }
+      notify(`${title}: ${body}`, tone);
+      void emitNativeLocalNotification({ title, body, mode: 'alert' });
+    };
+
+    // 1. Spending Cap bulanan
+    const cap = state.introspection.spendingCapAmount;
+    if (cap > 0) {
+      const spentCap = state.transactions
+        .filter(
+          (tx) =>
+            tx.type === 'pengeluaran' &&
+            tx.date.startsWith(currentMonth) &&
+            (state.introspection.spendingCapWalletId
+              ? tx.walletId === state.introspection.spendingCapWalletId
+              : tx.workspace === 'pribadi'),
+        )
+        .reduce((sum, tx) => sum + tx.amount, 0);
+      const pct = Math.round((spentCap / cap) * 100);
+      if (pct >= 100) {
+        triggerAlert(
+          `cap_100_${currentMonth}`,
+          'Spending Cap 100% Tercapai',
+          `Pengeluaran bulan ini (${formatRupiah(spentCap)}) sudah menyentuh batas ${formatRupiah(cap)}.`,
+          'error',
+        );
+      } else if (pct >= 80) {
+        triggerAlert(
+          `cap_80_${currentMonth}`,
+          'Spending Cap Mencapai 80%',
+          `Pengeluaran bulan ini (${formatRupiah(spentCap)}) sudah ${pct}% dari batas ${formatRupiah(cap)}.`,
+          'info',
+        );
+      }
+    }
+
+    // 2. Anggaran per kategori pribadi
+    for (const cat of state.categories) {
+      if (cat.workspace !== 'pribadi' || cat.type !== 'pengeluaran' || !cat.monthlyBudget) continue;
+      const spent = state.transactions
+        .filter(
+          (tx) => tx.type === 'pengeluaran' && tx.categoryId === cat.id && tx.date.startsWith(currentMonth),
+        )
+        .reduce((sum, tx) => sum + tx.amount, 0);
+      const pct = Math.round((spent / cat.monthlyBudget) * 100);
+      if (pct >= 100) {
+        triggerAlert(
+          `cat_${cat.id}_100_${currentMonth}`,
+          `Anggaran ${cat.name} Penuh (100%)`,
+          `Sudah terpakai ${formatRupiah(spent)} dari batas ${formatRupiah(cat.monthlyBudget)}.`,
+          'error',
+        );
+      } else if (pct >= 80) {
+        triggerAlert(
+          `cat_${cat.id}_80_${currentMonth}`,
+          `Anggaran ${cat.name} ${pct}%`,
+          `Sudah terpakai ${formatRupiah(spent)} dari batas ${formatRupiah(cat.monthlyBudget)}.`,
+          'info',
+        );
+      }
+    }
+  }, [
+    state.transactions,
+    state.categories,
+    state.introspection.spendingCapAmount,
+    state.introspection.spendingCapWalletId,
+    userId,
+    notify,
+  ]);
 
   const approveDetectedLog = useCallback(
     (logId: string, overrides?: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => {
@@ -2143,6 +2496,8 @@ export const FinanceProvider: React.FC<{
     },
     [notify],
   );
+  approveDetectedLogRef.current = approveDetectedLog;
+  ignoreDetectedLogRef.current = ignoreDetectedLog;
 
   const clearResolvedDetectedLogs = useCallback(() => {
     setState((prev) => ({
@@ -2564,6 +2919,8 @@ export const FinanceProvider: React.FC<{
     dismissSimulatedBanner,
     updateAutoDetectSettings,
     toggleAutoDetectSource,
+    setMerchantCategoryRule,
+    deleteMerchantCategoryRule,
     simulateIncomingNotification,
     approveDetectedLog,
     ignoreDetectedLog,

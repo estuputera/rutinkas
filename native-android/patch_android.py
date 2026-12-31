@@ -12,6 +12,7 @@ def patch_manifest() -> None:
     extra_perms = [
         '<uses-permission android:name="android.permission.CAMERA" />',
         '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+        '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
         '<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />',
         '<uses-feature android:name="android.hardware.camera" android:required="false" />',
     ]
@@ -35,6 +36,17 @@ def patch_manifest() -> None:
     )
     if "SakuHarianNotifService" not in xml:
         xml = xml.replace("</application>", service_block + "    </application>")
+
+    receiver_block = (
+        "\n        <receiver\n"
+        '            android:name=".NotifActionReceiver"\n'
+        '            android:exported="false" />\n'
+        "        <receiver\n"
+        '            android:name=".ReminderReceiver"\n'
+        '            android:exported="false" />\n'
+    )
+    if "NotifActionReceiver" not in xml:
+        xml = xml.replace("</application>", receiver_block + "    </application>")
 
     manifest_path.write_text(xml, encoding="utf-8")
     print("Patched AndroidManifest.xml with native NotificationListenerService & permissions.")
